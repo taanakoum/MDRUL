@@ -32,3 +32,10 @@ Commit `07de0dc` is the pin. Later entries come from `d82e40c` (branch `labels/n
 | 2026-12-22 | Published results in HMM-model, including the per-tool outer table of A1rwWF and the root-cause report | Nonastreda, all 10 | Informed the lessons in `PLAN.md` |
 | 2026-12-22 | `hcdg-fp/PLAN.md`, including its label-based findings about blocks B1-B4 | Nonastreda, all 10 | Prompted the block check below |
 | 2026-12-22 | Wear readings and 110 µm endpoints: three endpoint estimators, block structure, edge-aware endpoint. No forecast or model involved | Nonastreda, all 10 | Existing labels kept (`docs/DECISIONS.md` D-003) |
+| 2026-12-23 | Wear at the first "dulled" pass; per-tool validity of queries and endpoints, for the count audit | Nonastreda, all 10 | Guide figures confirmed |
+| 2026-12-23 | Expert wear readings: last, highest, falls, 200 µm crossings | MATWI, all 17, including fold 0's test sets 02, 07, 08, 14 | Guide figures confirmed; Set17 unusable as one wear curve |
+| 2026-12-23 | A1rwWF **inner** forecasts and published inner errors, to compare 4 with 9 rotations | Nonastreda, all 10 | Q2 |
+| 2026-12-23 | Class labels and 110 µm times against workpiece image type; leave-one-tool-out error of a predictor using pass count, with and without the type (650, 449 s) | Nonastreda, all 10 | Workpiece images excluded (D-006) |
+| 2026-12-23 | Leave-one-tool-out ridge on time, chip and workpiece statistics (694, 635, 590, 545 s) | Nonastreda, all 10 | Q5: chip-only arm |
+| 2026-12-23 | Wear increments by distance in passes | Nonastreda, all 10 | Q5: increments at four passes |
+| 2026-12-23 | Newest HMM-model lab logs (`hdp_lab` l1-l5), inner results | Nonastreda, all 10 | Lesson L19 |

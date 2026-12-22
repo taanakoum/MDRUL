@@ -6,6 +6,7 @@ developed beside the existing WP09 pipeline, which is included unchanged as a re
 - Plan, decisions and open questions: [PLAN.md](PLAN.md)
 - Working rules: [CLAUDE.md](CLAUDE.md)
 - Design source: [docs/guide/](docs/guide/)
+- Step reports: [docs/progress/](docs/progress/)
 - What has already been looked at: [docs/EXPOSURE.md](docs/EXPOSURE.md)
 
 No MDRUL model has been trained yet.
@@ -22,6 +23,14 @@ uv pip sync --python <env-folder> requirements.lock
 cp paths.example.yaml paths.local.yaml      # then edit
 python -B scripts/build_manifest.py --check
 python -B -m unittest discover -s tests
+```
+
+### Repeat the data audit
+
+```bash
+for job in matwi images nonastreda pictures; do python -B scripts/audit_raw.py $job; done   # about 10 minutes
+python -B scripts/audit_raw.py cutting && python -B scripts/audit_text.py features && python -B scripts/audit_photos.py cache
+python -B scripts/audit_text.py checks && python -B scripts/audit_photos.py && python -B scripts/audit_counts.py
 ```
 
 ### Line endings
