@@ -1,0 +1,4 @@
+# Copy to paths.local.yaml (ignored by git) and adapt.
+raw_root: D:/Project14/data            # holds raw/nonastreda and extracted/matwi
+hf_home: C:/path/to/.cache/huggingface # pinned encoder snapshots
+cache_root: D:/Project14/mdrul-cache   # feature caches and run outputs

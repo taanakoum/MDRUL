@@ -1,0 +1,13 @@
+# local paths, datasets, weights, caches: never committed
+paths.local.yaml
+/artifacts/
+*.pt
+*.safetensors
+*.npz
+*.mat
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.tmp

@@ -1,0 +1,3 @@
+[submodule "vendor/hmm_model"]
+	path = vendor/hmm_model
+	url = https://github.com/taanakoum/HMM-model.git
