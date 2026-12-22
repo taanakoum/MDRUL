@@ -1,0 +1,24 @@
+# Which files define each cohort. "release:" is the verified WP01 release inside the submodule; "later:" is read with
+# `git show` from the commit in manifest.json. Both are checked by SHA-256 on every read.
+nonastreda:
+  raw: raw/nonastreda
+  cohorts:
+    release:        # pinned WP09 cohort, used for the step 2 parity check
+      inputs: release:nonastreda/non-gap-v1/inputs.json
+      targets: release:nonastreda/non-gap-v1/targets.json
+      folds: release:nonastreda/folds.json
+      endpoint: first_recorded_image_label_dulled_v1
+    wear110:        # primary cohort: 110 um flank wear, train on 9 tools and test on 1
+      inputs: later:labelsets/nonastreda-wear-v1/overlay/inputs.non-gap-v1.json
+      targets: later:labelsets/nonastreda-wear-v1/overlay/targets.non-gap-v1.json
+      folds: later:labelsets/nonastreda-loto-v1/folds.json
+      endpoint: first_passage_power_flank_wear_110um_v1
+  wear: later:labelsets/nonastreda-wear-v1/wear.json
+matwi:
+  raw: extracted/matwi
+  cohorts:
+    release:
+      inputs: release:matwi/matwi-inclusive-ns-v1/inputs.json
+      targets: release:matwi/matwi-inclusive-ns-v1/targets.json
+      folds: release:matwi/folds.json
+      endpoint: end_of_recorded_cutting_v1
