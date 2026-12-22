@@ -26,3 +26,33 @@ Reproduce with `scripts/check_labels.py`.
 
 Labels, folds, synthetic text and the existing filter do not exist at the pin. They are read from HMM-model commit
 `d82e40c` with `git show` and checked by SHA-256 in `manifest.json`. The submodule stays at the pin.
+
+## D-005, 2026-12-22: layout and plan approved
+
+The owner approved both, and asked for the best data-supported answer to each open question, with a check of each answer.
+D-003 and D-004 are therefore accepted. Two standing instructions were added: every step ends with a check against
+`PLAN.md` and the guide, and commits stay local until the owner creates the remote.
+
+## D-006, 2026-12-23: workpiece images are excluded from every input
+
+They come in three types that follow the life stage in all ten tools and share a common picture across tools. Adding
+the type to a pass-count predictor lowers the error on the unseen tool from 650 to 449 s; elapsed life gives 701 s. `maintenance-log-v1` is kept without its
+workpiece sentence. This changes the owner's instruction to reuse the HMM-model text, so it needs the owner's
+confirmation. Evidence: `scripts/audit_photos.py`, `docs/audit/step-01-counts.json`.
+
+## D-007, 2026-12-23: inner rotations, descriptor input and extra arms
+
+Four rotations for screening and nine for finalists; relative values only for the 12 joint descriptors; a wear-increment
+arm at four passes; a chip-only numeric arm. Evidence is in `PLAN.md` section 1.
+
+## D-008, 2026-12-23: MATWI handling
+
+Five released folds, "recording end" as the endpoint name, Set17 in one group, a validity mask per channel for all 17
+sets. A separate arm ends the force window at the last cutting block instead of the end of the recording. The original
+window stays the comparison arm.
+
+## D-009, 2026-12-23: no VLT-HMM results exist to account for
+
+Searched after a fresh fetch: file names and commit messages on `origin/labels/nonastreda-wear-v1` (`d82e40c`) and
+`origin/rca-loop` (`3810248`). Only the specification (`a3a4c90`), the paper (`939ffb3`) and commands were found. The
+search cannot exclude runs kept only on the cluster.

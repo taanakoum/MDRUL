@@ -1,26 +1,27 @@
 # MDRUL build plan
 
-**Status:** waiting for the owner's approval. Only the repository layout exists. Step 1 has not started and no model has
-been trained.
+**Status:** layout and plan approved by the owner on 2026-12-22. Step 1 (audit) is done and waits for review
+(`docs/progress/step-01.md`). No model has been trained.
 
 **Question:** does source-aware use of new evidence and earlier inspections improve remaining-life and wear prediction on
 a tool the model has never seen, beyond simple exposure and descriptor controls?
 
-## 1. Decisions needed
+## 1. Decisions
 
-My recommendation is in the third column. Replying "approve" accepts all of them.
+The owner asked for the best data-supported answer to each question, checked before it is adopted. Each check can be
+rerun with the script named in the last column. HMM-model evidence is from its latest commit, `d82e40c` (2026-12-20).
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | Which HMM-model labels are primary? | The current ones: time to 110 µm flank wear (`nonastreda-wear-v1`). First "dulled" photo is used only for the step 2 parity check |
-| Q2 | How many inner rotations inside the 9 training tools? | 4 registered rotations for screening, all 9 for finalists (section 3) |
-| Q3 | Which synthetic text is the default? | `maintenance-log-v1`, the version the current HMM baseline uses, with a separate source for each clause (section 5) |
-| Q4 | The guide's 180-wide descriptor input subtracts the reference twice (section 7, C1). How should it be built? | Keep 180→32→16. Fill the relative slots only for the 12 joint descriptors, which have no relative version yet; mask the others |
-| Q5 | May I add two arms the guide does not list: wear increments, and chip/workpiece statistics as numbers? | Yes, in step 5, one at a time. They target the main known failure (section 6, L1, L2 and L10) |
-| Q6 | MATWI: which split and endpoint? | Second, after Nonastreda works. Keep its 5 released folds and `remaining_recorded_operation`, reported as a recording-end proxy. Set17's two inserts stay in one group |
-| Q7 | Cost ratios for maintenance decisions? | 2, 5, 10 and 20 (incident cost over replacement cost), as simulation assumptions |
-| Q8 | Where should the private GitHub repository live? | You create an empty private `p14-mdrul` and send me the URL. The GitHub CLI is not installed here, so everything is local for now |
-| Q9 | Has VLT-HMM produced any runs or outer scores? | I found only its specification. Point me to runs if they exist, so the exposure ledger is complete |
+| # | Question | Answer | Evidence | Check |
+|---|---|---|---|---|
+| Q1 | Primary labels | Time to 110 µm flank wear (`nonastreda-wear-v1`) | No alternative was steadier by a useful amount (section 2). The first "dulled" photo comes at 65-121 µm | `check_labels.py`, `audit_counts.py` |
+| Q2 | Inner rotations | 4 to screen, all 9 for finalists | Large effects rank the same with 4. A 5% gain can look like a loss in up to 26% of 4-tool screens. The fitted filter gain ranges over 0.05-1.00 with 4 tools, 0.25-0.50 with 9 | `check_questions.py rotations` |
+| Q3 | Synthetic text | `maintenance-log-v1` **without its workpiece sentence** | Workpiece images mark the life stage (section 5). The rest passes: 0 of 378 texts depend on later data, and all 1,774 text changes trace to a listed source | `audit_text.py`, `audit_photos.py` |
+| Q4 | 180-wide descriptor input | Keep the width; add relative values only for the 12 joint descriptors | The extra subtraction repeats existing values exactly (difference 0) or shifts them by a constant per tool (1e-15) | `audit_text.py checks` |
+| Q5 | Two extra arms | Wear increments: yes, same block, four passes apart. Photo numbers: **chips only** | Increments fall in 0.2% of cases, against 37.8% for consecutive passes. Chips: 694 to 635 s in a simple ridge, better on 5 of 10 tools, so a weak prior | `check_questions.py increments`, `photos` |
+| Q6 | MATWI | Second, on its 5 released folds, reported as "recording end". Set17 stays one group. Channel masks are required, and one arm moves the force window to the end of cutting | Final wear is 45-450 µm. In 97% of passes less than half of the last 8 s is cutting | `audit_counts.py`, `audit_raw.py` |
+| Q7 | Cost ratios | 2, 5, 10, 20, shown as a sensitivity range | **Assumption.** No cost data exist in either dataset or repository, so data cannot settle it | none |
+| Q8 | GitHub repository | The owner creates it and pushes later; commits stay local | Owner's instruction | none |
+| Q9 | VLT-HMM runs | None found | Every remote branch at `d82e40c` and `3810248` holds only its specification, paper and commands | search logged in `docs/DECISIONS.md` D-009 |
 
 ## 2. Labels
 
@@ -31,7 +32,7 @@ I looked for a better labelling and did not find one that justifies a change:
 
 | Alternative | Finding | Decision |
 |---|---|---|
-| First "dulled" photo (the guide) | Declared at 65 and 76 µm on T8 and T6, against 109-121 µm on the others | Parity check only |
+| First "dulled" photo (the guide) | Declared at 65 and 76 µm on T8 and T6, against 109-121 µm on the other eight | Parity check only |
 | Isotonic curve | Less bias at the crossing, but its endpoint moves 2.6 times more when readings are dropped | Sensitivity check |
 | Power law with an offset per block B1-B4 | Endpoint moves 5.7 s on average, 17 s at most; spread falls from 42 to 37 s | Not worth breaking comparability |
 | First block to reach 110 µm | A different question: blocks of one tool cross up to 1,900 s apart (T3) | Reported separately, if wanted |
@@ -90,14 +91,21 @@ can only cover Nonastreda to MATWI wear transfer, or stays open.
 
 ## 5. Synthetic text
 
-**Default:** `maintenance-log-v1` from HMM-model (`numbers` style), embedded with the pinned Qwen3 model. Each clause gets its
-own source, which the HMM repository did not do:
+**Default:** `maintenance-log-v1` from HMM-model (`numbers` style), embedded with the pinned Qwen3 model, **without the
+workpiece sentence**. The generator is unchanged; it simply receives no workpiece values.
+
+**Why that sentence is removed.** In all ten tools the workpiece images come in the same three types, in the same order,
+and change only between runs. Images of one type share a common picture across different tools (correlation 0.74 and 0.61
+for types 2 and 3; chips 0.01). The third type starts at 0.85-1.13 of the 110 µm time. Adding the image type
+to a pass-count predictor, with no sensor, lowers the error on the unseen tool from 650 to 449 s. Elapsed life gives 701 s
+and A1rwWF 503 s. The publisher does not explain this. Until it is explained, these images are treated as leakage.
 
 | Clause | Source | Consequence |
 |---|---|---|
 | Force level sentence | This pass's force recording | Not new evidence next to force; removed when force is lost |
 | Pass count and cutting time | Clock | Exposure only; survives sensor loss |
-| Chip and workpiece changes | Previous pass's chip and workpiece photos | The only independent evidence in the text; dated at that pass |
+| Chip changes | Previous pass's chip photo and the first four operations' chip photos | The only independent evidence in the text; dated at that pass |
+| Workpiece changes | Workpiece images | **Removed.** Kept only in a labelled comparison, to measure how much of the HMM-model text gain it explains |
 
 **Controls:** original force-only report, no force clause, graded words, shuffled across tools, empty text, and the second
 generator (`reference/maintenance_logs.py`).
@@ -118,15 +126,19 @@ are labelled as simulated text derived from sensors and photos, not as real oper
 | L7 | The learned filter did not beat the simple post-hoc filter | Every arm is scored raw and with `filter_existing_m3` |
 | L8 | Six changes were introduced in one arm (A1rwW) | One change per arm |
 | L9 | Comparator refits were cancelled, so no paired outer comparison exists | Controls and candidate are refitted together |
-| L10 | Photo statistics helped as numbers (763 to 554 s) but little through text embeddings | Numeric arm beside the text arm |
+| L10 | Photo statistics helped as numbers (763 to 554 s), but that test included the leaking workpiece images | Chip-only numeric arm beside the text arm |
 | L11 | Removing outage training made robustness worse with no clear natural gain | Outage curriculum stays on |
 | L12 | Test-tool errors appeared in refit logs | Refit logs never print them; forecasts are sealed first |
 | L13 | NaN gradients from padded batches | Padding test covers gradients |
 | L14 | Release checksums failed on Linux because of line endings | Documented checkout setting and a check in `build_manifest.py` |
 | L15 | Causality check flagged tiny differences, never explained | Check runs in float64 |
 | L16 | Pinned Mantis-8M file failed its checksum on Ruche since the first run | Root cause found before any extraction |
+| L17 | Workpiece images entered the model through the text without a check of what they show | Every new source is viewed and tested for stage markers before use (`audit_photos.py`) |
+| L18 | On MATWI the encoders read the last 8.192 s, mostly after the cut | Window-at-end-of-cutting arm; per-channel masks |
+| L19 | Newest lab results (`d82e40c`, `hdp_lab`): MLP wear heads overfit (81 µm error for force, 50 for photos) where ridge gave 42 and 34; tool identity stayed 80-88% decodable after contrastive training; its wear-increment correlation stayed near zero | Small heads with a ridge control; identity probe and increment correlation reported for S2 |
 
-**Reference point:** A1rwWF reached 526 s inner and 503 s outer, against 748 and 701 s for elapsed life. It lost to elapsed
+**Reference point:** A1rwWF reached 526 s inner and 503 s outer, against 748 and 701 s for elapsed life. Its text contains
+the workpiece sentence, so these figures are probably optimistic; the comparators are rerun without it. It lost to elapsed
 life on T2, T4 and T9, and a constant-gain filter closes most of its gain over A1rw. A label-free gamma-process model in
 the same repository did not beat elapsed life. A negative MDRUL result is therefore possible and would be reported.
 
@@ -146,6 +158,16 @@ the same repository did not beat elapsed life. A negative MDRUL result is theref
 | C10 | Five fit tools, three updates per epoch (§10.1) | Seven fit tools with the new split, so four updates | Follows from the split |
 | C11 | Scorer used unchanged | It reads its settings from, and writes into, the submodule folder | Wrapper redirects paths in memory; the files stay untouched |
 | C12 | 1,024 events and new folds are not in the guide | The pinned loader does not know them | Wrapper supplies them, checked against `manifest.json` |
+
+Added by the step 1 audit (`docs/progress/step-01.md`):
+
+| # | Guide | What the data show | Handling |
+|---|---|---|---|
+| C13 | Photo delay p90 is 48.98 s (§3) | 46.16 s with the usual definition; 48.98 s with the (n+1) definition | Both stated |
+| C14 | Fx problems in Sets 12 and 16 (§2.3) | Also Set14 (120 of 158 passes) and Set17 (54 of 75) | Masks for all 17 sets |
+| C15 | Valid fractions 0.98, 1.00, 0.75, 0.90, 0.59 (§2.3) | Correct for 12 development sets; 0.99, 1.00, 0.73, 0.93, 0.71 over all 17 | Population always named |
+| C16 | MATWI exposure is cutting seconds (§3) | It is recording time; about 67% of it is cutting | Named "recorded time" |
+| C17 | Chip and workpiece images are possible extra views (§2.2) | Workpiece images mark the life stage | Excluded |
 
 ## 8. Guide sections mapped to steps
 
@@ -173,14 +195,14 @@ the same repository did not beat elapsed life. A negative MDRUL result is theref
 
 | Item | State |
 |---|---|
-| Nonastreda raw | `D:/Project14/data/raw/nonastreda`, with chip and workpiece photos. Not yet verified |
-| MATWI raw | `D:/Project14/data/extracted/matwi`, Set1-Set17. Not yet verified |
+| Nonastreda raw | `D:/Project14/data/raw/nonastreda`, with chip and workpiece photos. All 3,069 files match the publisher checksums |
+| MATWI raw | `D:/Project14/data/extracted/matwi`, Set1-Set17. All 1,700 recordings and 1,680 photos match the release |
 | QIT-CEMC | Not found; deferred |
-| DINOv2-S, Qwen3-Embedding | Pinned revisions present in the local cache. Checksums not yet verified |
+| DINOv2-S, Qwen3-Embedding | Pinned revisions present in the local cache; every file matches its checksum |
 | Mantis-8M | Not found on this laptop; see L16 |
 | Data on Ruche | Runbook path is `$WORKDIR/p14_data`. I cannot see the cluster, so please confirm it is still there |
 | Local environment | Python 3.11, torch 2.14.1 for CPU, hashed lock file, outside OneDrive |
-| Licences | HMM-model has no licence file: fine as your own private submodule, to settle before publishing. Qwen3-Embedding is Apache-2.0. Others checked in step 1 |
+| Licences | Nonastreda: CC BY 4.0. Mantis-8M, DINOv2-S, Qwen3-Embedding: Apache-2.0. MATWI: not confirmed, its page needs a login. HMM-model has no licence file: fine as your own private submodule, to settle before publishing |
 
 **Fits per arm on Nonastreda:** 50 for screening, 100 for a finalist, per seed. GPU-hours are not estimated yet: one
 complete role is benchmarked first, and you see that figure and the script before any submission.

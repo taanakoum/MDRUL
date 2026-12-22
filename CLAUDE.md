@@ -14,8 +14,9 @@ the owner's later decisions, which win over the guide. Every number in the guide
   history rewrites.
 
 ## Order of work
-- Follow guide §11.3, steps 1 to 12. At the end of a step: run all tests, write `docs/progress/step-XX.md`, stop and wait
-  for the owner.
+- Follow guide §11.3, steps 1 to 12. At the end of a step: run all tests, check the work line by line against `PLAN.md` and
+  the guide and record that check in `docs/progress/step-XX.md`, commit locally, stop and wait for the owner. The owner
+  creates the remote and pushes.
 - Never move on with a failing test or an open integrity issue.
 - When the guide is ambiguous or disagrees with the code, report what the code does and ask.
 
@@ -31,6 +32,7 @@ pretraining stages S1 to S3, and every cluster submission (show the script and G
 - Loaders return inputs and eligibility only. Targets are joined by separate functions. No forward call sees outcomes,
   final lengths, fold labels or anything derived from a target.
 - Measured wear is a training target for fit tools, never an input.
+- Nonastreda workpiece images (`work/`) never enter any input: their type marks the life stage (D-006).
 - Synthetic text uses allowlisted, already-available facts, and each clause carries its own source.
 
 ## Training and evaluation
