@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from training.resources import low_priority  # noqa: E402
 
 
 def classes():
@@ -34,6 +36,7 @@ def main():
     a.add_argument("parts", nargs="*")
     a.add_argument("--jobs", type=int, default=2)
     x = a.parse_args()
+    low_priority()  # tests give way to every other program; their processes inherit this
     names = [n for n in classes() if not x.parts or any(p in n for p in x.parts)]
     failed = 0
     with ThreadPoolExecutor(x.jobs) as pool:

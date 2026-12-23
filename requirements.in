@@ -11,3 +11,4 @@ tokenizers==0.23.3
 safetensors==0.8.0
 huggingface_hub==2.3.0
 mantis-tsfm==1.1.0
+matplotlib==

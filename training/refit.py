@@ -210,7 +210,7 @@ def run(name, k, role, seed=0, rotations=4, arms=None, ceilings=None, log=print)
                    rotations=rotations, fit_scope=r["fit"], monitor_scope=r["monitor"], query_scope=r["predict"], test_scope=test,
                    history=fit.history, warnings=fit.warnings, diagnostics=fit.diagnostics(), epochs=epochs,
                    weights_sha256=fit.weights_sha256(), predictions=predictions, predictions_sha256=sha(predictions),
-                   lifetime=dict(mu=fit.lifetime.mu, sigma=fit.lifetime.sigma), mean_life_s=fit.assets.life_s,
+                   lifetime=vars(fit.lifetime), mean_life_s=fit.assets.life_s,
                    device=fit.device.type, code_sha256=code_sha256(), features_sha256=features_sha256(),
                    environment=dict(python=platform.python_version(), torch=torch.__version__, numpy=np.__version__,
                                     host=platform.system(), threads=torch.get_num_threads()))
