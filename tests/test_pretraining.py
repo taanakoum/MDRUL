@@ -99,7 +99,7 @@ class Losses(unittest.TestCase):
         net, s = NextPass(), torch.randn(8, 32)
         other = s.clone()
         other[5:] += 3
-        a, b = (net.predict(x) for x in (s, other))
+        a, b = (net.predict(x, x) for x in (s, other))
         self.assertTrue(torch.equal(a[:5], b[:5]))
         x = s.clone().requires_grad_()
         y = s.clone().requires_grad_()
@@ -137,6 +137,19 @@ class Losses(unittest.TestCase):
             opt.step()
         loss, still = net(tools[4], tools[4])
         self.assertLess(float(loss / still), 0.5)
+
+    def test_moving_away_from_the_teacher_is_not_charged_to_the_prediction(self):
+        torch.manual_seed(0)
+        net, t = NextPass(), torch.randn(9, 32)
+        with torch.no_grad():
+            for p in net.head.parameters():
+                p.zero_()
+        ahead, still = net(t + 0.5, t)
+        self.assertEqual(float(ahead), float(still))
+        noise = 5 + torch.randn(200, 32) / 2
+        self.assertLess(float(net.average(noise) / net(noise, noise)[1]), 0.6)  # smoothing alone beats repeating noisy passes
+        rising = torch.arange(20.0)[:, None].expand(20, 32) / 5
+        self.assertGreater(float(net.average(rising)), float(net(rising, rising)[1]))
 
     def test_repeating_the_current_pass_gives_the_encoder_no_gradient(self):
         net, s = NextPass(), torch.randn(6, 32, requires_grad=True)

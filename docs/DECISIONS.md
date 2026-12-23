@@ -212,3 +212,33 @@ are in `docs/audit/pretraining-check-*.json`. They cover one role, so they test 
 Every result carries a hash of the training code. After a change, `scripts/check_code_change.py` trains one finished role of each arm
 again. Only if weights, loss history and forecasts are equal to the last bit does the arm enter
 `docs/audit/code-equivalence.json`, and its earlier fits count. Any other arm is run again in full.
+
+## D-024, 2026-12-23: S3 predicts from the slow copy's current pass, with a faster temporary predictor
+
+Full-length checks (outer fold 0, inner0; seven fit tools, monitor tool T6) after D-022. No RUL label was read.
+
+| Stage | Score on T6 | Trivial answer | Wear from force um | Wear from photo um | Tool identity, force / photo |
+|---|---|---|---|---|---|
+| Before any stage | | | 17.8 | 19.1 | 0.80 / 0.61 |
+| S1a | 0.585 | 0.778 | 17.4 | 19.1 | 0.67 / 0.61 |
+| S1b | 5.30, start 18.26 | | 17.8 | 19.3 | 0.80 / 0.46 |
+| S2 | 3.628 (lowest possible 2.364) | 3.761 | 16.1 | 21.0 | 0.75 / 0.54 |
+| S3, as in D-022 | 0.0655 | 0.0663 | 17.6 | 19.0 | 0.77 / 0.61 |
+| S3, now | 0.0542 | 0.0644 | 14.8 | 19.8 | 0.76 / 0.67 |
+
+Elapsed cutting time alone reads wear with an error of 22.4 um and ranks it with 0.96. Each stage starts from the untrained model.
+
+**Why S3 failed as in D-022.** It was best after one epoch and 26% worse than repeating at the end. The trained encoder moved away
+from its slow copy (distance 1% to 36% of one pass-to-pass change), and the prediction, which started from the trained encoder's
+summary but was compared with the slow copy's, was charged for that. Starting from the slow copy's own summary removes it.
+At the guide's rate of 1e-4 the predictor then gained only 0.5%, while on fixed features a faster one gained 12%. The temporary
+GRU and predictor therefore use 1e-3. The encoder keeps 1e-4.
+
+**New control.** Guessing the mean of all passes so far beats repeating by 3 to 26% per tool on untrained features, because much of
+the difference between two passes is noise. S3 has to beat this mean as well. Now: 0.0542 against 0.0595.
+
+**Watch.** S3 lowers the effective rank of the features from about 7 to 3.5. Below 2 the run warns. S2 makes wear harder to read
+from the photo, which guide 5 calls a failure if it repeats over roles.
+
+These are one role and one start. They show that the stages do what they are meant to do, not that they help RUL. Whether they do is
+the question of wave 5, which still needs the owner's approval.

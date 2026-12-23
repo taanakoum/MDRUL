@@ -76,7 +76,7 @@ class Pretrain:
             if e.parts is None:
                 raise ValueError(f"{stage} needs the shared projection (an arm with attention or a private part)")
             trained.append((e.parts, 1e-4 if stage.startswith("S3") else 3e-4))
-        trained.append((self.extra, 1e-4 if stage.startswith("S3") else 3e-4))
+        trained.append((self.extra, 1e-3 if stage.startswith("S3") else 3e-4))  # S3: at 1e-4 the predictor hardly moves (D-022)
         self.teacher = Teacher(Student(e)) if stage.startswith("S3") else None
         steps = math.ceil(len(fit.fit_tools) / wp09.P["tools_per_update"])
         opt, schedule = wp09.optimizer(trained, CEILING[stage] * steps)
@@ -254,8 +254,9 @@ class Pretrain:
                 rows.append(dict(loss=float(a), training_mean=float(zero)))
             elif stage.startswith("S3"):
                 s, _ = self.summary(self.evidence, b)
-                a, still = self.extra(s, self.summary(self.teacher.module.evidence, b)[0])
-                rows.append(dict(loss=float(a), persistence=float(still), effective_rank=vicreg.effective_rank(s)))
+                t = self.summary(self.teacher.module.evidence, b)[0]
+                a, still = self.extra(s, t)
+                rows.append(dict(loss=float(a), persistence=float(still), average=float(self.extra.average(t)), effective_rank=vicreg.effective_rank(s)))
             else:
                 pairs = self.passes(b)
                 z = encode(self.evidence, flat(b, torch.tensor([p[1] for p in pairs])), "I")["I"][0]

@@ -25,6 +25,7 @@
 | P21 | 8 | `m6_shared` and `m6_split` ignored their shared features, so M6, S2 and S3 could not have worked as intended | The summary was never added to the readout block | Added as its own block (D-022) | `test_runs.Reach` |
 | P22 | 8 | The next-pass predictor of S3 stays 2.6 times worse than repeating the current pass | Random start, and too few small steps to correct it | Predicts the change from the current pass (D-022) | `test_pretraining.Losses` |
 | P23 | 5 | Wave 2 stood still from 15:45 to 18:17 | Fits waited for 2.5 free cores; other programs left about 2 | `run_local.py --leftover`: lowest priority, start at one free core | `test_resources` |
+| P24 | 8 | S3 got worse with training | The encoder moved away from its slow copy and the prediction was charged for it; the predictor's rate was too small | Starts from the slow copy's current pass; predictor at 1e-3; mean of earlier passes as control (D-024) | `test_pretraining.Losses` |
 
 ## Open
 
