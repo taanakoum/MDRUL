@@ -43,3 +43,4 @@ Commit `07de0dc` is the pin. Later entries come from `d82e40c` (branch `labels/n
 | 2026-12-23 | Record format of the label files (first record of T1) | Nonastreda T1 | None |
 | 2026-12-23 | Step 2, outer fold 0: WP09's scorer computed **outer** scores of T3 and T5 on both sides. They were compared for equality only; no value was printed or read | Nonastreda T3, T5 | None |
 | 2026-12-23 | Step 2, **inner** errors of A0 and A1, constant and elapsed life on outer fold 0, per role and tool | Nonastreda T1, T2, T4, T6, T7, T8, T9, T10 | Seed noise is measured in every screen (D-019) |
+| 2026-12-23 | First real MDRUL role: **inner** scores of three arms and six controls on validation tool T10 (outer fold 0, inner0); training errors of its fit tools | Nonastreda T1 to T8, T10 | None; wave 1 was registered before |
