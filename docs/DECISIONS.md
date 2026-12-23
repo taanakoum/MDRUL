@@ -115,3 +115,17 @@ arms, configurations, fitted post-processing and forecast hashes, is committed. 
 The model is small: HMM-model's runbook measured a laptop GPU 2.1 times slower than one processor thread, and expected CPU
 nodes to be about as fast as an A100. The scripts request CPU nodes only. A GPU path is not provided. The first job is one
 timed role; no wave is submitted before its cost is known and approved.
+
+## D-019, 2026-12-23: every screen reports the noise between seeds
+
+**Finding.** On the pinned WP09 cohort F1's interaction never fires: 0 times in all 88 test views, and 0 times in 627,900
+packets of simulated training views (5 roles x 230 epochs x 8 tools of outer fold 0). HMM-model's own audit of run IT-000 says
+the same (rate 0.0). A0 and A1 are therefore one model with different random starts. Their inner errors still differ by 14% on
+outer fold 0 with one seed (847 and 968 s, four roles), and by 627 s on one tool. Over all folds of IT-000 the gap is only
+about 1% (667 and 673 s). The tool bootstrap of a paired comparison does not contain this noise.
+
+**Decision.** The registered screens (3%, 5%, flags) stay as they are. The common parent `wp09_A1` is repeated with seeds 1 and
+2 on the same folds and roles (80 fits, `training.jobs plan --noise`). `evaluation/report.py screen` prints the largest change
+between its seeds and marks each gain as above it or not. No finalist is chosen from a gain below it; finalists use three seeds.
+
+**Consequence.** `wp09_A1` against `wp09_A0` on the WP09 cohort says nothing about interaction (guide section 3).

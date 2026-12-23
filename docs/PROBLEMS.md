@@ -13,10 +13,11 @@
 | P9 | Ruche | The data package on the cluster has no chip photos | The original pipeline does not use them | `scripts/pack_for_ruche.py` packs forces, tool photos and chip photos (1,026 files), without workpiece photos | refusal in the script |
 | P10 | 3 | Padding test failed by 1.2e-8 (limit 1e-8) on a full run | float32 rounding: another sequence length uses other vector steps. In float64 the gap is 1e-16, and two different paddings give identical bits | Test made stricter: exact equality of two paddings, and 1e-12 in float64 for outputs and gradients (before: 1e-8 and 1e-5) | `test_model.Feeding` |
 | P11 | all | A failing suite was reported with exit code 0 | The output was piped through another program | Suite results are read from the printed list; pipes use `pipefail` | none |
+| P12 | 2 | `requirements.in` had an empty matplotlib version | A failed `grep -P` produced an empty string; the lock file was right | Pin written, compared with the installed version | none |
+| P13 | 2 | One seed on one fold cannot show a 3% gain: two identical models differ by 14% there | Random start; 5 to 6 training tools per fit | Repeats of the parent measure the noise, printed beside every gate (D-019) | `test_report` |
 
 ## Open
 
-- **Real-data parity (step 2)** is half done: inputs are identical, the 20 fits wait for free processors.
 - **Independently trained wear network (M2):** only ridge and constant wear controls exist, no separate wear-only network.
 - **WP09's bag control (M0)** exists only in the original code.
 - **MATWI:** its loader path exists, but no MATWI arm is registered yet, so M1's question about MATWI is open.

@@ -1,7 +1,7 @@
 # MDRUL build plan
 
-**Status (2026-12-23):** step 1 is done. Code and tests for steps 2 to 11 and for wear adaptation (step 12) are written; no real model has been trained. In step 2 all real
-inputs match the original; its 20 fits wait for a free computer, and nothing later may produce a result before it (`docs/PROBLEMS.md`, D-013).
+**Status (2026-12-23):** steps 1 and 2 are done: the wrapper reproduces WP09 exactly on real data (`docs/progress/step-02.md`).
+Code and tests for steps 3 to 11 and for wear adaptation (step 12) are written; no MDRUL arm has been trained on real data yet.
 
 **Question:** does source-aware use of new evidence and earlier inspections improve remaining-life and wear prediction on
 a tool the model has never seen, beyond simple exposure and descriptor controls?

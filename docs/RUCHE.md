@@ -38,10 +38,11 @@ The three encoders must already be in `$WORKDIR/hf_cache` (HMM-model runbook, se
 | # | Command | What it does | Cost limit | Go on only if |
 |---|---|---|---|---|
 | 1 | `bash slurm/submit.sh check` | Manifest and all tests | 8 core-hours | Every test passes; tests that need the laptop's WP09 caches are listed, not ignored |
-| 2 | `bash slurm/submit.sh parity` (skip if it already passed on the laptop) | Step 2: A0 and A1 on fold 0, original against wrapper, 20 fits | 32 core-hours | It prints `pass = True`; commit `docs/audit/step-02-parity.json` |
+| 2 | `bash slurm/submit.sh parity` (optional: it passed on the laptop, 2026-12-23) | Step 2: A0 and A1 on fold 0, original against wrapper, 20 fits | 32 core-hours | It prints `pass = True`; commit `docs/audit/step-02-parity.json` |
 | 3 | `bash slurm/submit.sh extract` | Force, photo and text features with damaged versions | 16 core-hours | `force`, `image`, `text` files exist |
 | 4 | `bash slurm/submit.sh bench` | One complete inner role of `wp09_A1` | 8 core-hours | Its time is recorded and the cost of wave 1 is approved |
 | 5 | `python -B -m training.jobs plan --wave 1 --elements 10 --name wave1`, then `bash slurm/submit.sh plan wave1 10` | 5 arms x 10 folds x 4 roles = 200 fits, 4 at a time per element | 320 core-hours; the real estimate comes from job 4 | All 200 finished |
+| 6 | `python -B -m training.jobs plan --noise --elements 4 --name noise`, then `bash slurm/submit.sh plan noise 4` | The common parent with seeds 1 and 2: 80 fits (D-019) | 128 core-hours | Finished before a gain of wave 1 is judged |
 
 No job uses a GPU: **0 GPU-hours**. Planning is a file operation and may run on the login node.
 

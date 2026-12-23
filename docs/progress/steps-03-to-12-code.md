@@ -1,6 +1,6 @@
 # Steps 3 to 12: code written ahead of real runs
 
-Written while step 2 waits for the computer (D-013). **These steps are not finished:** no model has been trained on real data,
+Written before step 2 was finished (D-013). **These steps are not finished:** no MDRUL arm has been trained on real data,
 so no screen of guide 12.3 has been read. Each step gets its own report when its real runs are done.
 
 ## Check against the guide's build sequence
