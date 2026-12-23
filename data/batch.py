@@ -67,6 +67,10 @@ def pack(views, assets):
         for j, p in enumerate(view):
             if hasattr(p, "chips"):
                 chips[i, j], chip_time[i, j] = p.chips, p.chip_time
+    operation = np.zeros(shape, np.int64)
+    for i, view in enumerate(views):
+        operation[i, : len(view)] = [p.op for p in view]
+    b["operation"] = torch.from_numpy(operation)
     b["chips"], b["chip_time"] = torch.from_numpy(chips), torch.from_numpy(chip_time)
     b["joint_relative"] = torch.from_numpy(relative)
     b["other_root"] = torch.from_numpy(other)
