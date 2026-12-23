@@ -85,6 +85,29 @@ class Tables(unittest.TestCase):
         out["arms"]["wp09_A1"]["scores"]["nll"] += 1e-3
         self.assertGreater(recompute.check(out), 1e-5)
 
+    def test_a_gain_is_compared_with_the_noise_between_seeds(self):
+        out = report.screen(["wp09_A1", "m1_physical"], rotations=self.n, folds=(0,))
+        self.assertIsNone(out["seed_noise"])
+        self.assertIsNone(out["arms"]["m1_physical"]["gain_above_seed_noise"])
+        self.assertIn("not measured", report.text(out))
+        arm, *extra = refit.settings()["noise"]["arm"], *refit.settings()["noise"]["seeds"]
+        for factors, above in (((1.18, 1.22), True), ((1.05, 1.2), False)):  # the arm itself gains half of the error
+            for seed, f in zip(extra, factors):
+                config = refit.config_sha256(load()[arm], seed, self.n)
+                for role in refit.inner_roles(self.n):
+                    r = json.loads(refit.location(arm, 0, 0, role, self.n).read_bytes())
+                    r["config_sha256"] = config
+                    r["predictions"] = {u: {v: record(self.c.series[u], self.lab.eligible, f) for v in VIEWS} for u in r["predictions"]}
+                    path = refit.location(arm, 0, seed, role, self.n)
+                    refit.write(path, r)
+                    self.addCleanup(path.unlink, missing_ok=True)
+            out = report.screen(["wp09_A1", "m1_physical"], rotations=self.n, folds=(0,))
+            self.assertAlmostEqual(out["seed_noise"]["largest"], max(
+                abs(a / b - 1) for b, a in ((0.2, factors[0] - 1), (0.2, factors[1] - 1), (factors[0] - 1, factors[1] - 1))), places=6)
+            self.assertIs(out["arms"]["m1_physical"]["gain_above_seed_noise"], above)
+            self.assertTrue(out["arms"]["m1_physical"]["accuracy_screen"]["passes"])  # the registered gate is untouched
+            json.dumps(out)
+
     def test_registered_limits_are_the_ones_applied(self):
         self.assertEqual(refit.settings()["screens"], metrics.LIMITS)
 

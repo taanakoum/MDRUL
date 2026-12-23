@@ -107,10 +107,25 @@ def blend(inner):
     return {k: float(np.mean([r[k] for r in rows if r[k] is not None])) for k in keys}
 
 
+def seed_noise(rotations, folds):
+    """Relative change of equal-tool MAE between runs of the same arm that differ only in their seed. None until all exist."""
+    s = refit.settings()
+    arm, seeds = s["noise"]["arm"], [*s["seeds"], *s["noise"]["seeds"]]
+    try:
+        by_seed = {i: collect(read_inner(arm, (i,), rotations, folds))["raw"] for i in seeds}
+    except FileNotFoundError:
+        return None
+    pairs = {f"{b} against {a}": metrics.paired(by_seed[b], by_seed[a]) for i, a in enumerate(seeds) for b in seeds[i + 1:]}
+    return dict(arm=arm, mean_mae_s={i: metrics.summary(v)["mean"] for i, v in by_seed.items()},
+                relative={k: v["relative"] for k, v in pairs.items()}, largest=max(abs(v["relative"]) for v in pairs.values()),
+                largest_on_one_tool_s=max(abs(d) for v in pairs.values() for d in v["per_tool"].values()))
+
+
 def screen(names, seeds=(0,), rotations=4, folds=tuple(range(10))):
     arms, out = load(), dict(kind="inner out-of-fold, exploratory", rotations=rotations, seeds=list(seeds), folds=list(folds), arms={})
     ctrl = control_scores(rotations, tuple(folds))
     out["controls"] = {n: metrics.summary(v) for n, v in ctrl.items()}
+    out["seed_noise"] = noise = seed_noise(rotations, tuple(folds))
     done, inner = {}, {}
     for n in names:
         inner[n] = read_inner(n, seeds, rotations, folds)
@@ -135,6 +150,8 @@ def screen(names, seeds=(0,), rotations=4, folds=tuple(range(10))):
         if parent in done:
             against[parent] = done[parent]["raw"]
             row["accuracy_screen"] = metrics.gate(c["raw"], done[parent]["raw"], limits=refit.settings()["screens"])
+            # information beside the registered gate, never instead of it
+            row["gain_above_seed_noise"] = None if noise is None else row["accuracy_screen"]["relative_mae"] < -noise["largest"]
             row["robustness_screen"] = robustness.gate(c["views"], done[parent]["views"], limits=refit.settings()["screens"])
         row["difference_s"] = {k: {x: v for x, v in metrics.paired(c["raw"], ref).items() if x != "per_tool"} for k, ref in against.items()}
         out["arms"][n] = row
@@ -155,6 +172,10 @@ def text(result):
         rows.append(f"| {n} | {r['raw']['mean']:.0f} | {r['filter_existing_m3']['mean']:.0f} | {r['raw']['worst']} {r['raw']['worst_value']:.0f} "
                     f"| {r['raw'].get('bias_against_life_slope', math.nan):.2f} | {s['coverage90']:.2f} ({s['width_s']:.0f}) | {s['nll']:.2f} "
                     f"| {r['degradation_s']:.0f} | {change(r['parent'])} | {change('elapsed_life')} |")
+    n = result["seed_noise"]
+    rows.append("\nSeed noise: not measured yet; a one-seed difference cannot be told from a random start." if n is None else
+                f"\nSeed noise: {n['arm']} alone moves by up to {n['largest']:.1%} between seeds "
+                f"({n['largest_on_one_tool_s']:.0f} s on one tool). Smaller gains are not distinguishable from a random start.")
     return "\n".join(rows)
 
 

@@ -5,6 +5,7 @@ cohort: wear110                 # 110 um flank wear, 10 leave-one-tool-out folds
 endpoint: first_passage_power_flank_wear_110um_v1
 seeds: [0]
 finalist_seeds: [0, 1, 2]       # declared before any result; never chosen by score
+noise: {arm: wp09_A1, seeds: [1, 2]}  # repeats of the common parent: they measure how far a random start moves a screen (D-019)
 rotations: {screen: 4, final: 9}
 primary: physical/natural       # view of the primary score, mean forecast, equal-tool MAE
 near_end_s: 600

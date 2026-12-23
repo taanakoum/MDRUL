@@ -1,6 +1,7 @@
 """Plans many fits, packs them onto workers, resumes after an interruption.
 
   python -B -m training.jobs plan --wave 1 --elements 8 --name wave1       list of configurations per array element
+  python -B -m training.jobs plan --noise --elements 4 --name noise         repeats of the parent with other seeds
   python -B -m training.jobs run --name wave1 --element 0 --workers 4      one array element
   python -B -m training.jobs status [--name wave1]
   python -B -m training.jobs unlock                                         after checking that no job is running
@@ -132,12 +133,17 @@ def main():
     a.add_argument("--workers", type=int, default=2)
     a.add_argument("--folds", type=int, nargs="+", default=list(FOLDS))
     a.add_argument("--final", action="store_true", help="nine rotations and all finalist seeds")
+    a.add_argument("--noise", action="store_true", help="only the repeats of the common parent that measure seed noise")
     a.add_argument("--refit", action="store_true")
     a.add_argument("--approved", action="store_true", help="the owner agreed to these arms; cite the decision in docs/DECISIONS.md")
     x = a.parse_args()
     s = refit.settings()
     if x.action == "plan":
-        p = plan(choose(x.wave, x.arms, x.approved), x.name, x.elements, s["finalist_seeds" if x.final else "seeds"],
+        if x.noise and (x.wave or x.arms or x.final or x.refit):
+            a.error("--noise plans its own registered arm and seeds")
+        names, seeds = ([s["noise"]["arm"]], s["noise"]["seeds"]) if x.noise else (
+            choose(x.wave, x.arms, x.approved), s["finalist_seeds" if x.final else "seeds"])
+        p = plan(names, x.name, x.elements, seeds,
                  s["rotations"]["final" if x.final else "screen"], x.refit, x.folds)
         t = p["seconds_per_fit"]
         hours = "unknown until one fit is timed" if t is None else f"{p['fits'] * t / 3600:.1f} fit-hours at {t:.0f} s per fit"
