@@ -132,7 +132,7 @@ are labelled as simulated text derived from sensors and photos, not as real oper
 | L13 | NaN gradients from padded batches | Padding test covers gradients |
 | L14 | Release checksums failed on Linux because of line endings | Documented checkout setting and a check in `build_manifest.py` |
 | L15 | Causality check flagged tiny differences, never explained | Check runs in float64 |
-| L16 | Pinned Mantis-8M file failed its checksum on Ruche since the first run | Root cause found before any extraction |
+| L16 | A Mantis-8M checksum test failed on Ruche since the first run. The cause was the test, not the file (HMM-model IT-007) | Weights verified against the pin before extraction |
 | L17 | Workpiece images entered the model through the text without a check of what they show | Every new source is viewed and tested for stage markers before use (`audit_photos.py`) |
 | L18 | On MATWI the encoders read the last 8.192 s, mostly after the cut | Window-at-end-of-cutting arm; per-channel masks |
 | L19 | Newest lab results (`d82e40c`, `hdp_lab`): MLP wear heads overfit (81 µm error for force, 50 for photos) where ridge gave 42 and 34; tool identity stayed 80-88% decodable after contrastive training; its wear-increment correlation stayed near zero | Small heads with a ridge control; identity probe and increment correlation reported for S2 |
@@ -199,7 +199,7 @@ Added by the step 1 audit (`docs/progress/step-01.md`):
 | MATWI raw | `D:/Project14/data/extracted/matwi`, Set1-Set17. All 1,700 recordings and 1,680 photos match the release |
 | QIT-CEMC | Not found; deferred |
 | DINOv2-S, Qwen3-Embedding | Pinned revisions present in the local cache; every file matches its checksum |
-| Mantis-8M | Not found on this laptop; see L16 |
+| Mantis-8M | Downloaded on 2026-12-23 at the pinned revision; both files match their checksums |
 | Data on Ruche | Runbook path is `$WORKDIR/p14_data`. I cannot see the cluster, so please confirm it is still there |
 | Local environment | Python 3.11, torch 2.14.1 for CPU, hashed lock file, outside OneDrive |
 | Licences | Nonastreda: CC BY 4.0. Mantis-8M, DINOv2-S, Qwen3-Embedding: Apache-2.0. MATWI: not confirmed, its page needs a login. HMM-model has no licence file: fine as your own private submodule, to settle before publishing |

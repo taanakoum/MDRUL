@@ -56,3 +56,22 @@ window stays the comparison arm.
 Searched after a fresh fetch: file names and commit messages on `origin/labels/nonastreda-wear-v1` (`d82e40c`) and
 `origin/rca-loop` (`3810248`). Only the specification (`a3a4c90`), the paper (`939ffb3`) and commands were found. The
 search cannot exclude runs kept only on the cluster.
+
+## D-010, 2026-12-23: the owner confirmed D-006 and approved step 2
+
+The workpiece sentence stays out of the synthetic text. New standing instruction: before heavy compute, check the
+computer's resources and avoid conflicts with other processes. `training/resources.py` does this: a job starts only
+after two readings in a row show enough free memory and idle cores, and it runs below normal priority.
+
+## D-011, 2026-12-23: how parity is measured
+
+No results of the pinned commit exist (0 fits), and the published A0 and A1 results use later labels, so they are not a
+reference. The original is therefore run here: a second checkout of `07de0dc` outside this repository, with its own
+commands and no remote. The wrapper imports the submodule and writes elsewhere. Both use the same feature files, processor
+and thread count, so any difference would come from the wrapper.
+
+## D-012, 2026-12-23: Mantis-8M checksum question closed
+
+The HMM-model root-cause log (`3810248:RCA_LOG.md`, IT-007) traced the failures to a test that compared made-up digests with
+the real files, because the cluster sets `HF_HUB_CACHE`. The checkpoint was never wrong. The pinned files were downloaded
+here from the publisher and match `configs/encoders.json`.
