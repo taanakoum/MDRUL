@@ -35,6 +35,11 @@ class Resources(unittest.TestCase):
 
     @unittest.skipUnless(resources.WINDOWS, "Windows priority classes")
     def test_low_priority_reaches_child_processes(self):
+        for lower, expected in ((resources.low_priority, 0x4000), (run_local.lowest_priority, 0x40)):
+            with self.subTest(lower.__name__):
+                self.reaches_child(lower, expected)
+
+    def reaches_child(self, lower, expected):
         k = resources.ctypes.windll.kernel32
         k.GetCurrentProcess.restype = resources.ctypes.c_void_p
         k.GetPriorityClass.argtypes = [resources.ctypes.c_void_p]
@@ -42,9 +47,9 @@ class Resources(unittest.TestCase):
         me = k.GetCurrentProcess()
         before = k.GetPriorityClass(me)
         try:
-            resources.low_priority()
+            lower()
             child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
-            self.assertEqual((k.GetPriorityClass(me), k.GetPriorityClass(int(child._handle))), (0x4000, 0x4000))
+            self.assertEqual((k.GetPriorityClass(me), k.GetPriorityClass(int(child._handle))), (expected, expected))
         finally:
             k.SetPriorityClass(me, before)
         child.kill()
