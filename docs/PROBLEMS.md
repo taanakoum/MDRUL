@@ -17,6 +17,14 @@
 | P13 | 2 | One seed on one fold cannot show a 3% gain: two identical models differ by 14% there | Random start; 5 to 6 training tools per fit | Repeats of the parent measure the noise, printed beside every gate (D-019) | `test_report` |
 | P14 | 5 | Every neural arm loses to ridge on elapsed use and force descriptors | Hypothesis H1: elapsed use does not reach the readout | Tested by `m3_location` in wave 2 (D-020) | open |
 | P15 | 5 | The filter was applied to the arms but not to the controls, which made the arms look better | Left out of `control_scores` | Controls get the same filter with the same gain rule | `test_report` |
+| P16 | 6 | The four queries of the history attention act as one | Their start values are 30 times smaller than a term they share | Orthogonal queries of comparable length, in a new arm `m4_repaired` (D-021) | `test_sources.Attention` |
+| P17 | 6 | A report written from a recording in the same delivery counts as a second source | No provenance mark in the attention | Marked and not counted, in `m4_repaired` | `test_sources.Attention` |
+| P18 | 8 | S3 would have chosen collapsed features as its best epoch | The raw next-pass loss is zero when nothing changes | Judged against repeating the current pass (D-022) | `test_pretraining.Stages` |
+| P19 | 8 | S2 chose its epoch by other losses as well; no wear or identity probe existed | Overlooked against guide 5 and 10.1 | Alignment alone; probes before and after each stage | `test_pretraining` |
+| P20 | all | Any change of the training code would have thrown away 560 finished fits | Results are tied to a hash of the code | Bit-for-bit proof per arm (D-023) | `test_runs.Runner` |
+| P21 | 8 | `m6_shared` and `m6_split` ignored their shared features, so M6, S2 and S3 could not have worked as intended | The summary was never added to the readout block | Added as its own block (D-022) | `test_runs.Reach` |
+| P22 | 8 | The next-pass predictor of S3 stays 2.6 times worse than repeating the current pass | Random start, and too few small steps to correct it | Predicts the change from the current pass (D-022) | `test_pretraining.Losses` |
+| P23 | 5 | Wave 2 stood still from 15:45 to 18:17 | Fits waited for 2.5 free cores; other programs left about 2 | `run_local.py --leftover`: lowest priority, start at one free core | `test_resources` |
 
 ## Open
 

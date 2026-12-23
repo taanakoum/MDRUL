@@ -46,3 +46,4 @@ Commit `07de0dc` is the pin. Later entries come from `d82e40c` (branch `labels/n
 | 2026-12-23 | First real MDRUL role: **inner** scores of three arms and six controls on validation tool T10 (outer fold 0, inner0); training errors of its fit tools | Nonastreda T1 to T8, T10 | None; wave 1 was registered before |
 | 2026-12-23 | Wave 1: **inner** scores of five arms, two seed repeats and six controls, raw and filtered | Nonastreda, all 10 | D-020 |
 | 2026-12-23 | Ridge with force only, elapsed use only and both, inner roles (`docs/audit/exposure-check.json`) | Nonastreda, all 10 | Hypothesis H1 of D-020 |
+| 2026-12-23 | Setup checks of the pretraining stages: linear read-out of measured wear from the features, outer fold 0, inner0. No RUL label was read | Nonastreda T1 to T8 | Starting point of the S3 predictor chosen from its loss, not from wear (D-022) |

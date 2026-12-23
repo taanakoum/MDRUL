@@ -145,3 +145,70 @@ not pass, `m11_compact` (elapsed use as a readout input) is the second and last 
 
 **Parents stay as registered**, although the bypass failed. Changing them after seeing scores would make the ladder
 depend on the result, and the difference between the two possible parents is inside the noise. The bypass itself is not promoted.
+
+## D-021, 2026-12-23: the attention over earlier deliveries is repaired in a new arm
+
+**Two different problems carry the name "attention".**
+
+1. WP09's own F1 needs two fresh, physically different sources at once. That never happens on the WP09 cohort (D-019). On the
+   main cohort it happens 15 to 34 times per tool, only because the text also draws on the previous chip photo. F1 is a
+   control and stays as it is.
+2. `m4_attention`, our attention over earlier deliveries, has enough to read (36 to 80 forecasts per tool). Its code had
+   three faults, found by checking it line by line against guide 6.2 while wave 2 was training:
+
+| Fault | Evidence | Repair |
+|---|---|---|
+| Four queries act as one ("queries identical", guide 15.2) | At the start each query has length 0.11, the term all four share 3.3. Over 20 random starts the four results are 99.95% alike | Orthogonal queries of length 5.7. Their results are less than 60% alike in the same test |
+| No mark for a report written from a recording that is also present (guide 6.2 asks for provenance) | Code | An embedding marks it |
+| Such a report is counted as one more independent source | Code | Only independent sources are counted |
+
+**Decision.** `m4_attention` stays registered and is reported as it ran. `m4_repaired` (parent `m4_attention`) holds the three
+repairs together, because each corrects the code toward the registered description and none is a new idea. The robustness arms
+M5 build on "the arm that uses history", so their first parent becomes `m4_repaired`. Both changes were made before any fit of
+wave 3 and before any score of an M4 arm was read.
+
+**Failure record (guide 15.3).** Cohort: Nonastreda wear110. Layer: history attention. Parent: `m4_attention`. Diagnostic: likeness of the
+four queries, `evaluation/attention.py`. Change: the three repairs. Expected: likeness of trained queries clearly lower. An
+accuracy gain is **not** predicted with confidence: WP05's own history summary already hands the newest photo to the forecast.
+Stopping condition: if `m4_repaired` is not better than `m4_zero` by more than the seed noise, attention over history is
+reported as having no shown value on this cohort and is not tuned further.
+
+## D-022, 2026-12-23: pretraining stages checked against guide 5 and 10.1
+
+Stages S1 to S3 still need the owner's approval before an arm is trained with them. The owner asked for their setup to be verified.
+Corrected in the code, with a test for each:
+
+| Stage | Guide | Code before | Now |
+|---|---|---|---|
+| S3 | Best epoch: next-pass loss **against persistence** | Raw loss. It is zero when every pass gets the same features, so collapse would have looked perfect | Ratio to repeating the current pass; features that never change score 1 |
+| S2 | Best epoch: alignment | Alignment plus the first stage's losses and the overlap penalty | Alignment alone |
+| S3 | Temporary predictor at 1e-4 | 3e-4 | 1e-4 |
+| S3 | | After stopping, the checks used the teacher of the last epoch with the student of the best one | Both from the best epoch |
+| All | Wear probe on a held-out tool, wear ranking, blocked tool-ID probe | Missing | Before and after every stage (`training/probes.py`) |
+
+Unchanged after review: block masks and hidden descriptors (S1a), variance and covariance terms (S1b), all passes of a tool as
+candidates with row and column targets (S2), causal GRU, moving-average teacher and ordering margin (S3).
+
+**The shared projection did not reach the forecast.** In `m6_shared` and `m6_split` the shared 32-wide summary was computed and then
+used by nothing (gradient exactly 0). `m6_shared` would have repeated its parent with another random start, and every pretraining
+arm, which builds on `m6_split`, would have thrown away what S2 and S3 put into that projection. The summary is now a readout
+block in both arms. No fit of either arm existed. A new test requires every added part of every registered arm to reach the forecast.
+
+**S1a started worse than its trivial answer.** Decoders with ordinary random weights begin with a loss above the training-mean guess;
+in a five-epoch check it was still 0.99 against 0.78. They now begin at the training mean.
+
+**The next-pass predictor of S3 could not reach the level of repeating the current pass.** It began at random, 2.65 times worse than
+repeating. With 4 updates per epoch, 30 epochs and the guide's rate of 1e-4, a weight can move by about 0.012 in total. In a
+five-epoch check the monitor score was best at epoch 2 (2.64) and then rose. The predictor now adds a learned change to the
+current summary and starts at a ratio of 1. This keeps the guide's inputs, sizes, loss, teacher and rate; only the starting point
+differs. The current summary is detached on this path, because its gradient would reward features that never change.
+
+**A stage is worth using only if** its score beats the trivial answer on a tool it was not trained on (S1a: training mean; S2: a
+guess that treats all passes alike; S3: repeating) and wear is not harder to read afterwards. Results of the full-length checks
+are in `docs/audit/pretraining-check-*.json`. They cover one role, so they test the setup and say nothing about RUL.
+
+## D-023, 2026-12-23: results survive a change of code only by proof
+
+Every result carries a hash of the training code. After a change, `scripts/check_code_change.py` trains one finished role of each arm
+again. Only if weights, loss history and forecasts are equal to the last bit does the arm enter
+`docs/audit/code-equivalence.json`, and its earlier fits count. Any other arm is run again in full.

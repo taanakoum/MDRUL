@@ -64,5 +64,6 @@ Finished fits are skipped on resubmission. A failed fit keeps its log in `$WORKD
 python -B -m evaluation.report screen --arms wp09_A0 wp09_A1 t_none m1_zero m1_physical --name wave1
 ```
 
-Fits check code and features, not only settings. After any change of code, older results no longer count and are not mixed in.
+Fits check code and features, not only settings. After any change of code, older results count only for arms that
+`scripts/check_code_change.py` has shown to be unchanged to the last bit on the same computer (D-023).
 The one exception is a file under `evaluation/`, which trains nothing.
