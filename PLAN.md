@@ -1,7 +1,7 @@
 # MDRUL build plan
 
-**Status (2026-12-23):** step 1 is done. Code and tests for steps 2 to 11 and for wear adaptation (step 12) are written; no real model has been trained. Step 2 waits for a free
-computer to compare with the original on real data, and nothing later may produce a result before it (`docs/PROBLEMS.md`, D-013).
+**Status (2026-12-23):** step 1 is done. Code and tests for steps 2 to 11 and for wear adaptation (step 12) are written; no real model has been trained. In step 2 all real
+inputs match the original; its 20 fits wait for a free computer, and nothing later may produce a result before it (`docs/PROBLEMS.md`, D-013).
 
 **Question:** does source-aware use of new evidence and earlier inspections improve remaining-life and wear prediction on
 a tool the model has never seen, beyond simple exposure and descriptor controls?

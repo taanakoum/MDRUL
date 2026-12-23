@@ -16,7 +16,7 @@
 
 ## Open
 
-- **Real-data parity (step 2)** has not run: the computer has not been free since 2026-12-23 02:38.
+- **Real-data parity (step 2)** is half done: inputs are identical, the 20 fits wait for free processors.
 - **Independently trained wear network (M2):** only ridge and constant wear controls exist, no separate wear-only network.
 - **WP09's bag control (M0)** exists only in the original code.
 - **MATWI:** its loader path exists, but no MATWI arm is registered yet, so M1's question about MATWI is open.
