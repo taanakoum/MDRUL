@@ -28,7 +28,7 @@ class Architecture:
     fusion: str = "F1"
     regimes: int = 1
     bypass: str = "none"          # none, zero, absolute, relative
-    interaction: str = "none"     # none, zero, latest, attention
+    interaction: str = "none"     # none, zero, latest, attention, repaired (attention with distinct queries and source marks)
     private: str = "none"         # none, shared, split
     reliability: str = "gate"     # gate (WP05), source_aware
     observation: str = "pca"      # pca, supervised
@@ -43,7 +43,7 @@ class Architecture:
 
     def __post_init__(self):
         allowed = dict(fusion=("F0", "F1"), bypass=("none", "zero", "absolute", "relative"),
-                       interaction=("none", "zero", "latest", "attention"), private=("none", "shared", "split"),
+                       interaction=("none", "zero", "latest", "attention", "repaired"), private=("none", "shared", "split"),
                        reliability=("gate", "source_aware"), observation=("pca", "supervised"),
                        readout=("source", "compact"), experts=("posterior", "single", "features"),
                        location=("free", "baseline"), wear=("none", "level", "increment"))
@@ -55,13 +55,18 @@ class Architecture:
 
     @property
     def splits(self):
-        return self.private != "none" or self.interaction in ("latest", "attention", "zero") or \
+        return self.private != "none" or self.interaction != "none" or \
             self.reliability == "source_aware"
+
+    @property
+    def shares(self):
+        """The shared summary is a block of its own unless a history block already carries it."""
+        return self.private != "none" and self.interaction == "none"
 
     @property
     def extra(self):
         """Width of the added readout block."""
-        return (16 * self.chips + 16 * (self.bypass != "none") + 32 * (self.interaction != "none") + 48 * (self.private == "split")
+        return (16 * self.chips + 16 * (self.bypass != "none") + 32 * (self.interaction != "none" or self.shares) + 48 * (self.private == "split")
                 + self.width * (self.observation == "supervised") + 3 * (self.reliability == "source_aware"))
 
 
@@ -88,10 +93,20 @@ class LatestImage(nn.Module):
         return self.net(x)
 
 
-class HistoricalAttention(nn.Module):
-    """Four queries read the new evidence and up to two earlier summaries per modality."""
+def written_from_present(fresh, other_root):
+    """[batch, event, modality]: true for a report that shares a physical source with another reading of the same event."""
+    out = torch.zeros_like(fresh)
+    out[..., 2] = fresh[..., 2] & (fresh[..., :2] & ~other_root[..., 2, :2]).any(-1)
+    return out
 
-    def __init__(self, balance=False, dropout=0.1):
+
+class HistoricalAttention(nn.Module):
+    """Four queries read the new evidence and up to two earlier summaries per modality.
+
+    repaired: the first version starts its queries 30 times smaller than the term all four share, so they act as one; it
+    also cannot tell a report from the recording it was written from, and counts both as sources (D-021)."""
+
+    def __init__(self, balance=False, dropout=0.1, repaired=False):
         super().__init__()
         self.queries = nn.Parameter(torch.randn(4, 32) * 0.02)
         self.condition, self.q, self.k, self.v = (nn.Linear(32, 32) for _ in range(4))
@@ -106,6 +121,11 @@ class HistoricalAttention(nn.Module):
         self.null, self.none = nn.Parameter(torch.zeros(32)), nn.Parameter(torch.zeros(32))
         self.drop = nn.Dropout(dropout)
         self.balance = balance
+        self.origin = None
+        if repaired:
+            with torch.no_grad():
+                self.queries.copy_(nn.init.orthogonal_(torch.empty(4, 32)) * math.sqrt(32))
+            self.origin = nn.Embedding(2, 32)  # own measurement, or written from another reading that is also present
 
     @staticmethod
     def eligible(fresh, memory, interaction):
@@ -113,12 +133,14 @@ class HistoricalAttention(nn.Module):
         past = memory.seen.flatten(-2).any(-1)
         return fresh.any(-1) & (past | interaction), ~fresh.any(-1) & past
 
-    def attend(self, query, key, kind, status, age, trust, mask):
+    def attend(self, query, key, kind, status, age, trust, mask, derived=None):
         """query (n, 32); key (n, k, 32); mask true where a key may be read. Returns (n, 32)."""
         n, k = mask.shape
         key = torch.where(mask[..., None], key, 0.0)
         age = torch.log1p(torch.where(mask, age, 0.0) / 100)[..., None].to(key.dtype)
         key = key + self.kind(kind) + self.status(status) + self.age(age)
+        if self.origin is not None:
+            key = key + self.origin((derived & mask).long())
         q = self.queries + self.condition(query)[:, None]
         split = lambda x: x.reshape(n, -1, 4, 8).transpose(1, 2)  # noqa: E731
         score = split(self.q(q)) @ split(self.k(key)).transpose(-1, -2) / math.sqrt(8)
@@ -132,7 +154,7 @@ class HistoricalAttention(nn.Module):
         mixed = (self.drop(weight) @ split(self.v(key))).transpose(1, 2).reshape(n, 4, 32)
         return self.out((q + mixed).flatten(1))
 
-    def forward(self, tokens, fresh, summary, trust, memory, interaction, times, capture, valid):
+    def forward(self, tokens, fresh, summary, trust, memory, interaction, times, capture, valid, derived=None):
         both, only_past = self.eligible(fresh, memory, interaction)
         both, only_past = both & valid, only_past & valid
         out = torch.where(fresh.any(-1, keepdim=True), summary, self.none)
@@ -148,8 +170,13 @@ class HistoricalAttention(nn.Module):
             age = (times[on][:, None] - torch.where(mask, when, 0.0)).clamp_min(0)
             weight = torch.cat((trust[on].repeat_interleave(2, -1), memory.trust[on].flatten(1)), 1)
             query = torch.where(only_past[on][:, None], self.null, summary[on])
-            b = self.attend(query, key, kind, status, age, weight, mask)
-            sources = memory.seen[on].flatten(1).sum(-1) + fresh[on].any(-1) + interaction[on]
+            if self.origin is None:
+                b = self.attend(query, key, kind, status, age, weight, mask)
+                sources = memory.seen[on].flatten(1).sum(-1) + fresh[on].any(-1) + interaction[on]
+            else:
+                copies = torch.cat((derived[on].repeat_interleave(2, -1), memory.derived[on].flatten(1)), 1)
+                b = self.attend(query, key, kind, status, age, weight, mask, copies)
+                sources = (memory.seen & ~memory.derived)[on].flatten(1).sum(-1) + (fresh & ~derived)[on].sum(-1)
             x = torch.cat((summary[on], b, fresh[on].to(b.dtype), torch.log1p(sources.to(b.dtype))[:, None]), -1)
             beta = torch.where(only_past[on][:, None], 0.0, self.mix(x).sigmoid())
             out = out.masked_scatter(on[..., None], beta * summary[on] + (1 - beta) * b)
@@ -174,8 +201,8 @@ class Evidence(Fusion):
             self.chips = ChipNumbers() if arch.chips else None
             self.parts = Decomposition(arch.private == "split") if arch.splits else None
             self.trust = Reliability(gap_s) if arch.reliability == "source_aware" else None
-            self.interaction_block = {"latest": LatestImage, "attention": HistoricalAttention,
-                                      "zero": LatestImage}.get(arch.interaction, lambda: None)()
+            self.interaction_block = {"latest": LatestImage, "attention": HistoricalAttention, "zero": LatestImage,
+                                      "repaired": lambda: HistoricalAttention(repaired=True)}.get(arch.interaction, lambda: None)()
             self.bottleneck_block = Bottleneck(arch.width) if arch.observation == "supervised" else None
             self.widen = nn.Linear(arch.extra, 64, bias=False) if arch.extra else None
             self.wear_head = WearHead(arch.width, 2 if arch.wear == "increment" else 1) if arch.wear != "none" else None
@@ -214,16 +241,20 @@ class Evidence(Fusion):
                 trust, share = self.trust(out["emission_quality"], out["quality_known"] & fresh[..., None], shared, fresh,
                                           b["other_root"], age)
             summary = (share[..., None] * shared).sum(-2)
-            memory, state = recall(shared, b["capture"], trust, fresh, None if stream is None else stream["memory"])
+            derived = written_from_present(fresh, b["other_root"])
+            memory, state = recall(shared, b["capture"], trust, fresh, None if stream is None else stream["memory"], derived)
             out.update(shared=shared, private=private, trust=trust, share=share, summary=summary)
-            if self.arch.interaction == "attention":
+            if self.arch.interaction in ("attention", "repaired"):
                 blocks["interaction"], out["eligible"] = self.interaction_block(
-                    self.parts.share(tokens), fresh, summary, trust, memory, b["interaction"], b["times"], b["capture"], valid)
+                    self.parts.share(tokens), fresh, summary, trust, memory, b["interaction"], b["times"], b["capture"], valid,
+                    derived)
             elif self.arch.interaction == "latest":
                 blocks["interaction"] = self.interaction_block(memory, b["times"])
                 out["eligible"] = memory.seen[:, :, 1, 0] & valid
             elif self.arch.interaction == "zero":
                 blocks["interaction"] = summary.new_zeros(summary.shape)
+            elif self.arch.shares:
+                blocks["shared"] = summary
         if self.physical is not None:
             blocks["physical"] = self.physical(b, self.adapters.scales["physical"])
         if self.chips is not None:

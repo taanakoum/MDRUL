@@ -24,6 +24,7 @@ FULL = Architecture(fusion="F1", bypass="relative", interaction="attention", pri
                     observation="supervised", width=16, wear="increment", classes=True)
 ARMS = {"parent": Architecture(), "bypass": Architecture(bypass="relative"),
         "latest": Architecture(interaction="latest"), "attention": Architecture(fusion="F0", interaction="attention"),
+        "repaired": Architecture(interaction="repaired", reliability="source_aware"),
         "trust": Architecture(reliability="source_aware"), "split": Architecture(private="split"),
         "full": FULL, "compact": Architecture(bypass="relative", interaction="attention", private="split",
                                               observation="supervised", readout="compact", wear="level"),
@@ -152,12 +153,12 @@ class StreamingOriginal(Fed):
 
 class StreamingFusion(Fed):
     def test_batch_single_events_and_resumed_streams_agree(self):
-        self.check(["latest", "attention", "trust"])
+        self.check(["latest", "attention", "repaired", "trust"])
 
 
 class StreamingFull(Fed):
     def test_batch_single_events_and_resumed_streams_agree(self):
-        self.assertEqual(len(ARMS), 10, "add new configurations to one of the streaming classes")
+        self.assertEqual(len(ARMS), 11, "add new configurations to one of the streaming classes")
         self.check(["split", "full", "compact"])
 
 

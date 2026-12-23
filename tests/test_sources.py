@@ -14,7 +14,8 @@ from wp05.replay import View, replay  # noqa: E402
 
 from data.batch import pack  # noqa: E402
 from models.decomposition import Decomposition, redundancy  # noqa: E402
-from models.fusion import Architecture, HistoricalAttention  # noqa: E402
+from evaluation.attention import likeness, watched  # noqa: E402
+from models.fusion import Architecture, HistoricalAttention, written_from_present  # noqa: E402
 from models.memory import Memory, recall  # noqa: E402
 from models.reliability import Reliability  # noqa: E402
 from tests.fixtures import tools as fx  # noqa: E402
@@ -128,18 +129,58 @@ class Sources(unittest.TestCase):
 class Attention(unittest.TestCase):
     def test_unreadable_keys_change_nothing(self):
         torch.manual_seed(0)
-        for balance in (False, True):
-            net = HistoricalAttention(balance).eval()
+        for balance, repaired in ((False, False), (True, False), (False, True)):
+            net = HistoricalAttention(balance, repaired=repaired).eval()
+            copies = torch.rand(6, 12) > 0.5
             mask = torch.rand(6, 12) > 0.5
             mask[:, 0] = True
             q, key, kind = torch.randn(6, 32), torch.randn(6, 12, 32), torch.randint(0, 3, (6, 12))
             status, age, trust = torch.randint(0, 2, (6, 12)), 100 * torch.rand(6, 12), torch.rand(6, 12)
-            a = net.attend(q, key, kind, status, age, trust, mask)
+            a = net.attend(q, key, kind, status, age, trust, mask, copies)
             off = ~mask
             b = net.attend(q, torch.where(off[..., None], 1e8, key), torch.where(off, (kind + 1) % 3, kind) if not balance
-                           else kind, status, torch.where(off, 1e8, age), torch.where(off, 1e8, trust), mask)
+                           else kind, status, torch.where(off, 1e8, age), torch.where(off, 1e8, trust), mask, copies ^ off)
             self.assertTrue(torch.equal(a, b))
             self.assertEqual(float(net.last_weight.masked_select(off[:, None, None].expand_as(net.last_weight)).sum()), 0)
+
+    def test_the_first_version_has_one_query_four_times_and_the_repaired_one_has_four(self):
+        spread, alike = {}, {}
+        for repaired in (False, True):
+            torch.manual_seed(0)
+            net = HistoricalAttention(repaired=repaired).eval()
+            q, key = (torch.nn.functional.layer_norm(torch.randn(*n, 32), (32,)) for n in ((64,), (64, 12)))
+            kind, status = torch.arange(3).repeat_interleave(2).repeat(2).expand(64, -1), (torch.arange(12) >= 6).long().expand(64, -1)
+            on = torch.ones(64, 12, dtype=torch.bool)
+            with torch.no_grad(), watched(net) as seen:
+                net.attend(q, key, kind, status, 100.0 * status, 0.5 * on, on, ~on)
+            alike[repaired] = likeness(seen["queries"])
+            w = net.last_weight.mean(1)  # [event, query, key]
+            spread[repaired] = float((w - w.mean(1, keepdim=True)).abs().max())
+        self.assertGreater(alike[False], 0.99)
+        self.assertLess(alike[True], 0.6)
+        self.assertGreater(spread[True], 20 * spread[False])
+
+    def test_a_report_written_from_a_recording_that_is_present_is_marked_and_not_counted(self):
+        fresh = torch.tensor([[[True, False, True], [False, False, True], [True, True, True], [True, True, False]]])
+        other = torch.zeros(1, 4, 3, 3, dtype=torch.bool)
+        other[0, 2, 0, 1] = other[0, 2, 1, 0] = other[0, 2, 2, 1] = other[0, 2, 1, 2] = True
+        copies = written_from_present(fresh, other)
+        self.assertEqual(copies[0].tolist(), [[False, False, True], [False] * 3, [False, False, True], [False] * 3])
+        torch.manual_seed(0)
+        net = HistoricalAttention(repaired=True).eval()
+        s, tokens, times = torch.randn(1, 4, 32), torch.randn(1, 4, 3, 2, 32), torch.tensor([[0.0, 10, 20, 30]])
+        capture, trust = times[..., None].expand(1, 4, 3), 0.5 * fresh
+        memory = recall(tokens.mean(-2), capture, trust, fresh, None, copies)[0]
+        self.assertEqual(memory.derived[0, 3].tolist(), [[False, False], [False, False], [True, False]])
+        seen = []
+        hook = net.mix.register_forward_hook(lambda m, x, y: seen.append(x[0][:, -1].expm1()))
+        both = torch.tensor([[False, False, True, True]])
+        out = net(tokens, fresh, s, trust, memory, both, times, capture, torch.ones(1, 4, dtype=torch.bool), copies)[0]
+        hook.remove()
+        # event 2: force and photo now, force of event 0 and the report of event 1 before; event 3 likewise, photo added
+        self.assertEqual([round(float(v)) for v in seen[0]], [2, 4, 6])
+        plain = net(tokens, fresh, s, trust, memory, both, times, capture, torch.ones(1, 4, dtype=torch.bool), copies & False)[0]
+        self.assertFalse(torch.equal(out[0, 2], plain[0, 2]))
 
     def test_memory_holds_only_strictly_earlier_deliveries(self):
         torch.manual_seed(0)
@@ -147,7 +188,8 @@ class Attention(unittest.TestCase):
         fresh = torch.rand(2, n, 3) > 0.4
         value, capture, trust = torch.randn(2, n, 3, 32), torch.arange(n).expand(2, n)[..., None].expand(2, n, 3) * 10.0, \
             torch.rand(2, n, 3)
-        before, after = recall(value, capture, trust, fresh)
+        copies = fresh & (torch.rand(2, n, 3) > 0.5)
+        before, after = recall(value, capture, trust, fresh, None, copies)
         for b in range(2):
             for m in range(3):
                 for i in range(n + 1):
@@ -157,9 +199,10 @@ class Attention(unittest.TestCase):
                     for s, j in enumerate(past):
                         self.assertTrue(torch.equal(mem.value[b, row, m, s], value[b, j, m]))
                         self.assertEqual(float(mem.capture[b, row, m, s]), 10.0 * j)
-        first = recall(value[:, :4], capture[:, :4], trust[:, :4], fresh[:, :4])
-        second = recall(value[:, 4:], capture[:, 4:], trust[:, 4:], fresh[:, 4:], first[1])
-        for k in vars(Memory(None, None, None, None)):
+                        self.assertEqual(bool(mem.derived[b, row, m, s]), bool(copies[b, j, m]))
+        first = recall(value[:, :4], capture[:, :4], trust[:, :4], fresh[:, :4], None, copies[:, :4])
+        second = recall(value[:, 4:], capture[:, 4:], trust[:, 4:], fresh[:, 4:], first[1], copies[:, 4:])
+        for k in vars(Memory(None, None, None, None, None)):
             on = after.seen if k != "value" else after.seen[..., None]
             self.assertTrue(torch.equal(getattr(second[1], k) * on, getattr(after, k) * on), k)
 

@@ -32,8 +32,11 @@ arms:
   m4_latest: {parent: m1_physical, change: "newest delivered photo and its age", wave: 2, architecture: {interaction: latest}}
   m4_attention: {parent: m1_physical, change: "causal attention over delivered photos", wave: 2, architecture: {interaction: attention}}
 
-  # ---- M5: robustness, starting from the arm that uses history
-  m5_damage: {parent: m4_attention, change: "damaged recordings and photos in training (50/30/20 mix)", wave: 3, damaged: true}
+  # m4_attention is kept as it ran. Its queries started as copies of one another and reports counted as sources (D-021).
+  m4_repaired: {parent: m4_attention, change: "attention as guide 6.2 describes it: distinct queries, reports marked and not counted as sources", wave: 3, architecture: {interaction: repaired}}
+
+  # ---- M5: robustness, starting from the arm that uses history (the repaired one, changed before any wave 3 fit, D-021)
+  m5_damage: {parent: m4_repaired, change: "damaged recordings and photos in training (50/30/20 mix)", wave: 3, damaged: true}
   m5_quality: {parent: m5_damage, change: "source-aware reliability with an absolute trust output", wave: 3, architecture: {reliability: source_aware}}
   m5_rank: {parent: m5_quality, change: "damaged source must be trusted less than its clean version (0.1)", wave: 3, weights: {rank: 0.1}}
   m5_confidence: {parent: m5_quality, change: "damage may not narrow the forecast (0.1)", wave: 3, weights: {confidence: 0.1}}
