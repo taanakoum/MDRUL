@@ -44,6 +44,9 @@ class MaskedForce(nn.Module):
         super().__init__()
         self.mask = nn.Parameter(torch.zeros(64))
         self.tokens, self.descriptors = nn.Linear(64, 256), nn.Linear(64, 60)
+        for d in (self.tokens, self.descriptors):  # the first guess is the training mean, not noise worse than it
+            nn.init.normal_(d.weight, std=1e-3)
+            nn.init.zeros_(d.bias)
 
     def encode(self, evidence, b, hidden):
         """The adapters' force output with hidden tokens replaced before mixing and revealing descriptors removed."""

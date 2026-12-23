@@ -1,4 +1,6 @@
 """S2: a force recording and the photo of the same pass should be closest among all passes of that tool."""
+import math
+
 import torch
 from torch.nn import functional as F
 
@@ -21,6 +23,15 @@ def loss(force, photo, position, tau, width=None):
     a = -(target * score.log_softmax(-1)).sum(-1).mean()
     b = -(target * score.T.log_softmax(-1)).sum(-1).mean()  # the distance is symmetric, so are the targets
     return (a + b) / 2, True
+
+
+def bounds(position, width=None):
+    """(loss of a guess that treats every pass alike, lowest possible loss). A trained loss should lie between them."""
+    n = len(position)
+    if width is None:
+        return math.log(n), 0.0
+    p = soft_targets(position.double(), width)
+    return math.log(n), float(-(p * p.clamp_min(1e-300).log()).sum(-1).mean())
 
 
 def temperature(raw):
