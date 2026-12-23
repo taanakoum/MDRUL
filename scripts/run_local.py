@@ -1,11 +1,16 @@
 """Runs existing plans on this computer. Every fit waits for free memory and cores and gives way to other programs.
 
   python -B scripts/run_local.py wave1 noise --workers 3
+  python -B scripts/run_local.py wave2 --workers 3 --leftover    for a computer that stays busy
 
+With --leftover the fits run at the lowest priority, on time that no other program wants, so one free core is enough to
+start. More fits still start only while cores are free.
 Finished fits are skipped, so the same command continues after an interruption. Plans come from `training.jobs plan`.
 """
 import argparse
+import ctypes
 import json
+import os
 import sys
 import threading
 import time
@@ -18,7 +23,20 @@ from training import jobs, refit, resources  # noqa: E402
 from training.arms import load  # noqa: E402
 
 NEEDS = (1.5, 2.5)  # GB and cores that must be free before one more fit starts
+LEFTOVER = (1.5, 1.0)
 STARTING = threading.Lock()
+
+
+def lowest_priority():
+    """Run only on time that no other program uses. Processes started from this one inherit the setting."""
+    if not resources.WINDOWS:
+        os.nice(19)
+        return
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    if not k.SetPriorityClass(k.GetCurrentProcess(), 0x40):  # idle
+        raise OSError("cannot lower priority")
 
 
 def careful(needs=NEEDS, settle_s=20, limit_s=12 * 3600, wait=resources.wait, call=jobs.call, sleep=time.sleep):
@@ -45,12 +63,13 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("names", nargs="+")
     a.add_argument("--workers", type=int, default=3)
+    a.add_argument("--leftover", action="store_true")
     x = a.parse_args()
-    resources.low_priority()
+    (lowest_priority if x.leftover else resources.low_priority)()
     failed = []
     for name in x.names:
         for i in range(len(json.loads((jobs.home() / f"{name}.json").read_bytes())["elements"])):
-            failed += jobs.run(name, i, x.workers, careful())
+            failed += jobs.run(name, i, x.workers, careful(LEFTOVER if x.leftover else NEEDS))
         s = jobs.status(name)[name]
         print(f"{name}: {s['done']} of {s['of']} fits finished", flush=True)
     print(f"{len(failed)} failed: {failed}" if failed else "no failure")
