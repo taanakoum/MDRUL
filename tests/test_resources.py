@@ -3,10 +3,12 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.dont_write_bytecode = True
+from scripts import run_local  # noqa: E402
 from training import resources  # noqa: E402
 
 
@@ -48,6 +50,29 @@ class Resources(unittest.TestCase):
         child.kill()
         child.wait()
         child.stdin.close()
+
+
+class LocalRunner(unittest.TestCase):
+    def test_every_start_waits_for_free_resources_and_finished_fits_are_skipped(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        order = []
+
+        def call(arm, k, seed, role, rotations):
+            order.append("start")
+            return int(k == 2)
+
+        with mock.patch.object(run_local.refit, "config_sha256", lambda *a: "c"), \
+                mock.patch.object(run_local.refit, "finished", lambda path, c: "fold3" in str(path)):
+            one = run_local.careful(needs=(1, 2), settle_s=0, wait=lambda gb, cores, limit_s: order.append((gb, cores)), call=call,
+                                    sleep=lambda s: order.append("settled"))
+            with ThreadPoolExecutor(3) as pool:
+                codes = list(pool.map(lambda k: one("wp09_A1", k, 0, "inner0", 4), range(4)))
+        self.assertEqual(codes, [0, 0, 1, 0])  # a failed fit is reported, a finished one is not repeated
+        self.assertEqual(order.count("start"), 3)
+        for i in range(0, 9, 3):  # check, start and settle never overlap with another start
+            self.assertEqual(order[i], (1, 2))
+            self.assertEqual(set(order[i + 1: i + 3]), {"start", "settled"})
 
 
 if __name__ == "__main__":

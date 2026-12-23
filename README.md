@@ -33,6 +33,7 @@ python -B scripts/run_tests.py --jobs 3       # same tests as `unittest discover
 | Features of the main cohort | `python -B -m data.features force`, then `image`, `text`, `check` |
 | One role of one arm | `python -B -m training.refit wp09_A1 0 inner0` |
 | Many fits | `python -B -m training.jobs plan --wave 1 --elements 10 --name wave1`, then `run`, `status` |
+| The same plans on this computer, only while cores are free | `python -B scripts/run_local.py wave1 --workers 3` |
 | Inner comparison | `python -B -m evaluation.report screen --arms wp09_A1 m1_zero m1_physical` |
 | Final comparison | `evaluation.report freeze`, commit, `evaluation.report final` |
 | Damage curves from a saved fit | `python -B -m evaluation.stress ARM FOLD ROLE` |
