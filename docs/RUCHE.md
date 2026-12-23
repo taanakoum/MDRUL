@@ -6,7 +6,7 @@ prints its command and the most it can cost. MDRUL uses the existing `p14` envir
 ## 1. On the laptop, once
 
 1. Create the private repository, push it, and make sure HMM-model stays reachable from Ruche (it is a submodule).
-2. Build and send the data, about 1.1 GB before compression. It includes the chip photos, which the earlier upload lacks:
+2. Build and send the data, 1,026 files, 1.1 GB (built 2026-12-23, sha256 in the file beside it). It includes the chip photos, which the earlier upload lacks:
 
 ```powershell
 D:\Project14\envs\p14-mdrul-cpu\Scripts\python -B scripts\pack_for_ruche.py
