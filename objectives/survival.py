@@ -59,7 +59,8 @@ def log_interval(lower, upper, mu, sigma):
     big, small = torch.where(right, z_lo, z_hi), torch.where(right, z_hi, z_lo)
     a, b = torch.special.log_ndtr(torch.where(both, s * big, 1.0)), torch.special.log_ndtr(torch.where(both, s * small, 0.0))
     # for a very narrow interval both tails agree to all digits; the midpoint density is then exact to second order
-    width = torch.where(both, z_hi - z_lo, 1.0)
+    # (its width comes from the bounds themselves, because z_hi - z_lo would keep only a few digits)
+    width = torch.where(both, torch.log1p((hi - lo) / lo)[..., None] / sigma, 1.0)
     narrow = width < 1e-6
     middle = (z_lo + z_hi) / 2
     safe_b = torch.where(narrow, a - 1.0, b)
