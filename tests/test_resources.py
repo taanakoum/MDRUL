@@ -79,6 +79,34 @@ class LocalRunner(unittest.TestCase):
             self.assertEqual(order[i], (1, 2))
             self.assertEqual(set(order[i + 1: i + 3]), {"start", "settled"})
 
+    def test_on_a_busy_computer_one_fit_always_runs_and_never_two(self):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        now, most, done = [], [], []
+
+        def call(*job):
+            now.append(job)
+            most.append(len(now))
+            time.sleep(0.05)
+            now.remove(job)
+            done.append(job)
+            return 0
+
+        def wait(gb, cores, limit_s, probe):
+            end = time.monotonic() + 20
+            while probe()[1] < cores:
+                self.assertLess(time.monotonic(), end, "no fit started")
+                time.sleep(0.005)
+
+        with mock.patch.object(run_local.refit, "config_sha256", lambda *a: "c"), \
+                mock.patch.object(run_local.refit, "finished", lambda path, c: False), \
+                mock.patch.object(resources, "idle_cores", lambda: 0.0):
+            one = run_local.careful(needs=(1, 1), settle_s=0, wait=wait, call=call, always_one=True)
+            with ThreadPoolExecutor(3) as pool:
+                codes = list(pool.map(lambda k: one("wp09_A1", k, 0, "inner0", 4), range(5)))
+        self.assertEqual((codes, max(most), len(done)), ([0] * 5, 1, 5))
+
 
 if __name__ == "__main__":
     unittest.main()
