@@ -15,6 +15,8 @@
 | P11 | all | A failing suite was reported with exit code 0 | The output was piped through another program | Suite results are read from the printed list; pipes use `pipefail` | none |
 | P12 | 2 | `requirements.in` had an empty matplotlib version | A failed `grep -P` produced an empty string; the lock file was right | Pin written, compared with the installed version | none |
 | P13 | 2 | One seed on one fold cannot show a 3% gain: two identical models differ by 14% there | Random start; 5 to 6 training tools per fit | Repeats of the parent measure the noise, printed beside every gate (D-019) | `test_report` |
+| P14 | 5 | Every neural arm loses to ridge on elapsed use and force descriptors | Hypothesis H1: elapsed use does not reach the readout | Tested by `m3_location` in wave 2 (D-020) | open |
+| P15 | 5 | The filter was applied to the arms but not to the controls, which made the arms look better | Left out of `control_scores` | Controls get the same filter with the same gain rule | `test_report` |
 
 ## Open
 

@@ -129,3 +129,19 @@ about 1% (667 and 673 s). The tool bootstrap of a paired comparison does not con
 between its seeds and marks each gain as above it or not. No finalist is chosen from a gain below it; finalists use three seeds.
 
 **Consequence.** `wp09_A1` against `wp09_A0` on the WP09 cohort says nothing about interaction (guide section 3).
+
+## D-020, 2026-12-23: reading of wave 1, and a prediction for wave 2
+
+**Reading** (inner, 10 folds, seed 0, `docs/results/wave1.md`). No arm passes its screen. The bypass is 2.1% worse than its
+parent; the seed noise is 6.7%. Ridge on elapsed use and force descriptors (551 s) beats every neural arm (683 to 758 s). With
+the same filter it is 462 s against 562 to 627 s, so the filter's gain is not a gain of the neural model.
+
+**Failure record (guide 15.2).** Cohort: Nonastreda wear110. Layer: readout. Parent: `m1_physical`. Diagnostic: ridge needs both inputs
+(force only 769 s, elapsed only 731 s, both 551 s), and the experts receive elapsed use only through the state model.
+
+**H1, written before wave 2 starts:** the forecast lacks elapsed use at the readout. `m3_location` supplies it (experts predict
+the change from the age-only forecast). Expected: a gain over `m1_physical` above the seed noise. Stopping condition: if it does
+not pass, `m11_compact` (elapsed use as a readout input) is the second and last test of H1.
+
+**Parents stay as registered**, although the bypass failed. Changing them after seeing scores would make the ladder
+depend on the result, and the difference between the two possible parents is inside the noise. The bypass itself is not promoted.

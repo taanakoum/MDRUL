@@ -1,0 +1,16 @@
+{
+ "mae_s": {
+  "force_only": {
+   "validation_tools": 768.6628921962458,
+   "fit_tools": 541.796481574883
+  },
+  "elapsed_only": {
+   "validation_tools": 731.480407912921,
+   "fit_tools": 610.3090902594124
+  },
+  "both": {
+   "validation_tools": 550.6181807486431,
+   "fit_tools": 330.8475690978373
+  }
+ }
+}

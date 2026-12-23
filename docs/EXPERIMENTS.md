@@ -30,3 +30,20 @@ Each run has a twin made by the original code; all 10 pairs have identical weigh
 | step02-nonastreda-fold0-A1-seed0-inner2-c1d37fc7 | 2026-12-23 | 5ab645a | c1d37fc7b8fb | A1 | inner2 | 348,564 | 115 s | inner errors in `step-02-milestone.json` | equal to its twin |
 | step02-nonastreda-fold0-A1-seed0-inner3-9f3d5158 | 2026-12-23 | 5ab645a | 9f3d5158600d | A1 | inner3 | 348,564 | 211 s | inner errors in `step-02-milestone.json` | equal to its twin |
 | step02-nonastreda-fold0-A1-seed0-refit-6ebf62f2 | 2026-12-23 | 5ab645a | 6ebf62f277ef | A1 | refit | 348,564 | 64 s | outer scores not read | equal to its twin |
+
+## Wave 1 and seed repeats (inner roles, 2026-12-23)
+
+10 outer folds x 4 inner roles, CPU, 2 threads, commit `0a3d49e` (3 fits of the milestone: `e45eade`). Run IDs are
+`ARM-fFOLD-ROLE-sSEED-r4-HASH`. Scores: `docs/results/wave1.json`. No refit was made, no test tool was forecast.
+
+| Arm (parent) | Seed | Fits | Config hash | Parameters | Median fit | Inner MAE, raw | Gate |
+|---|---|---|---|---|---|---|---|
+| wp09_A0 (wp09) | 0 | 40 | f3da1cff9aae | 309,350 | 131 s | 683.1 s | control |
+| wp09_A1 (wp09_A0) | 0 | 40 | cdd7dbeff525 | 343,335 | 125 s | 708.3 s | control |
+| t_none (wp09_A1) | 0 | 40 | 9cf36cb0cd97 | 343,335 | 81 s | 757.5 s | fails |
+| m1_zero (wp09_A1) | 0 | 40 | 7a7cdbe903c0 | 351,703 | 121 s | 694.9 s | fails |
+| m1_physical (wp09_A1) | 0 | 40 | 372bf4b588e0 | 351,703 | 124 s | 722.8 s | fails |
+| wp09_A1 (repeat) | 1 | 40 | 793b5971f3a5 | 343,335 | | 660.6 s | noise measurement |
+| wp09_A1 (repeat) | 2 | 40 | 25afddf4dbbe | 343,335 | | 669.0 s | noise measurement |
+
+Trials of 2 epochs per stage on fold 0, inner0, to test the path only: all 7 arms of wave 2, none failed.

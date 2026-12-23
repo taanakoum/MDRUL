@@ -82,17 +82,31 @@ def collect(inner):
 
 @lru_cache
 def control_scores(rotations, folds):
-    """{control: {tool: scores}}, each fitted on the fit tools of the same role as the arms."""
+    """{control: {tool: scores}}, each fitted on the fit tools of the same role as the arms. `filtered_mae_s` is the error
+    after the arms' own filter, whose gain is fitted in the same way: on the other validation tools of the fold."""
     s, out = refit.settings(), {}
     for k in folds:
         c = features.cohort(k, text="none", rotations=rotations)
-        lab = cohorts.labels(s["dataset"], s["cohort"], sorted(c.fold["train"]), c.events)
+        lab, records = cohorts.labels(s["dataset"], s["cohort"], sorted(c.fold["train"]), c.events), {}
         for role in refit.inner_roles(rotations):
             r = refit.roles(s["dataset"], c.fold, k, role)
             for name, by_tool in controls.life(c.series, lab, r["fit"], r["predict"]).items():
                 for u, values in by_tool.items():
                     tau = dict(zip(map(str, c.series[u].ids), c.series[u].tau))
                     out.setdefault(name, {}).setdefault(u, []).append(controls.score(values, lab.eligible, tau))
+                    p = dict(events=list(values), tau_s=[tau[e] for e in values], mean=list(map(float, values.values())),
+                             y=[lab.eligible.get(e) for e in values])
+                    records.setdefault(name, []).append(dict(predictions={u: {NATURAL: p}}))
+        for name, rows in records.items():
+            gains, seen = held_out_gains(rows), {}
+            for r in rows:
+                for u, v in r["predictions"].items():
+                    if u in gains:
+                        p, i = v[NATURAL], seen.get(u, 0)
+                        q = stability.filtered(p, gains[u])
+                        error = controls.score(dict(zip(q["events"], q["mean"])), lab.eligible, dict(zip(p["events"], p["tau_s"])))
+                        mine = out[name][u][len(out[name][u]) - sum(u in x["predictions"] for x in rows) + i]
+                        mine["filtered_mae_s"], seen[u] = error["mae_s"], i + 1
     return {n: {u: average(v) for u, v in d.items()} for n, d in out.items()}
 
 
@@ -125,6 +139,9 @@ def screen(names, seeds=(0,), rotations=4, folds=tuple(range(10))):
     arms, out = load(), dict(kind="inner out-of-fold, exploratory", rotations=rotations, seeds=list(seeds), folds=list(folds), arms={})
     ctrl = control_scores(rotations, tuple(folds))
     out["controls"] = {n: metrics.summary(v) for n, v in ctrl.items()}
+    for n, v in ctrl.items():
+        smooth = [x["filtered_mae_s"] for x in v.values() if "filtered_mae_s" in x]
+        out["controls"][n]["filter_existing_m3"] = float(np.mean(smooth)) if len(smooth) == len(v) else None
     out["seed_noise"] = noise = seed_noise(rotations, tuple(folds))
     done, inner = {}, {}
     for n in names:
@@ -163,7 +180,8 @@ def text(result):
     rows = ["| Arm | MAE s | Filtered s | Worst tool | Bias slope | Coverage 90% (width s) | NLL | Outage rise s | vs parent | vs elapsed |",
             "|---|---|---|---|---|---|---|---|---|---|"]
     for n, v in result["controls"].items():
-        rows.append(f"| {n} | {v['mean']:.0f} | | {v['worst']} {v['worst_value']:.0f} | {v.get('bias_against_life_slope', math.nan):.2f} | | | | | |")
+        smooth = "" if v["filter_existing_m3"] is None else f"{v['filter_existing_m3']:.0f}"
+        rows.append(f"| {n} | {v['mean']:.0f} | {smooth} | {v['worst']} {v['worst_value']:.0f} | {v.get('bias_against_life_slope', math.nan):.2f} | | | | | |")
     for n, r in result["arms"].items():
         d, s = r["difference_s"], r["scores"]
 

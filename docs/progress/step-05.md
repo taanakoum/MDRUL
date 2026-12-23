@@ -19,7 +19,25 @@ seed 0, commit `e45eade`. Mean absolute error in seconds on T10; `m1_zero` has t
 - The models overfit: errors on the 7 fit tools are 125 to 375 s, on T10 about 1,000 s. Intervals are far too narrow.
 - F1's interaction is active on this cohort (15 to 34 events per tool), because the text also draws on the chip photo (D-015).
 
-## Running
+## Wave 1: no arm passes
 
-Wave 1 (`wp09_A0`, `wp09_A1`, `t_none`, `m1_zero`, `m1_physical`: 200 fits) and the seed repeats (80 fits, D-019) run on the
-laptop through `scripts/run_local.py`, 11.3 fit-hours in total.
+280 fits, none failed. Full table: `docs/results/wave1.md`; recomputed independently with a difference of 3e-16. Inner
+out-of-fold MAE in seconds, mean over 10 tools:
+
+| | Raw | Same filter |
+|---|---|---|
+| Ridge, elapsed use and absolute descriptors | **551** | **462** |
+| Ridge, relative descriptors | 624 | 488 |
+| `wp09_A0` | 683 | 627 |
+| `m1_zero` | 695 | 574 |
+| `wp09_A1` (seeds 0, 1, 2) | 708, 661, 669 | 587, 524, 517 |
+| `m1_physical` | 723 | 584 |
+| Age only | 725 | 743 |
+| Elapsed life | 748 | 748 |
+| `t_none` | 758 | 562 |
+| Constant | 991 | 1,067 |
+
+- **The protected bypass does not help:** +2.1% against its parent and worse than its zero-input control.
+- **Text:** without it the raw error is 7% higher, at the edge of the seed noise (6.7%), and lower after filtering. Undecided.
+- **Seed noise is 6.7%**, twice the 3% gate. Seed 0 happens to be the worst of the parent's three seeds.
+- **Next:** wave 2 tests whether missing elapsed use explains the gap to ridge (D-020, H1).

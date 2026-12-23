@@ -81,6 +81,10 @@ class Tables(unittest.TestCase):
         self.assertAlmostEqual(b["degradation_s"], 0.1 * np.mean(list(true.values())), places=6)
         self.assertEqual(set(out["controls"]) >= {"constant", "elapsed_life", "age_only"}, True)
         self.assertIn("m1_physical", report.text(out))
+        for n, v in out["controls"].items():
+            self.assertGreater(v["filter_existing_m3"], 0, n)
+        # elapsed life already counts down with time, so the filter cannot change it before it reaches zero
+        self.assertAlmostEqual(out["controls"]["elapsed_life"]["filter_existing_m3"], out["controls"]["elapsed_life"]["mean"], places=6)
         self.assertLess(recompute.check(out), 1e-9)
         out["arms"]["wp09_A1"]["scores"]["nll"] += 1e-3
         self.assertGreater(recompute.check(out), 1e-5)
