@@ -12,11 +12,12 @@ from torch.nn import functional as F
 
 import data.source  # noqa: F401
 from wp05.fusion import Fusion
+from wp09.reference import RefAdapters
 
 from models.decomposition import Decomposition
 from models.memory import SLOTS, recall
 from models.observation import Bottleneck
-from models.physical import PhysicalBypass
+from models.physical import ChipNumbers, PhysicalBypass
 from models.reliability import Reliability
 from models.wear import WearHead
 
@@ -37,6 +38,8 @@ class Architecture:
     location: str = "free"        # free, baseline
     wear: str = "none"            # none, level, increment
     classes: bool = False
+    chips: bool = False           # chip-photo statistics as numbers
+    reference: bool = False       # WP09's A1r: embeddings relative to the tool's early life (batch mode only)
 
     def __post_init__(self):
         allowed = dict(fusion=("F0", "F1"), bypass=("none", "zero", "absolute", "relative"),
@@ -58,7 +61,7 @@ class Architecture:
     @property
     def extra(self):
         """Width of the added readout block."""
-        return (16 * (self.bypass != "none") + 32 * (self.interaction != "none") + 48 * (self.private == "split")
+        return (16 * self.chips + 16 * (self.bypass != "none") + 32 * (self.interaction != "none") + 48 * (self.private == "split")
                 + self.width * (self.observation == "supervised") + 3 * (self.reliability == "source_aware"))
 
 
@@ -159,6 +162,8 @@ class Evidence(Fusion):
     def __init__(self, arch, gap_s=100.0):
         super().__init__(arch.fusion)
         self.arch = arch
+        if arch.reference:
+            self.adapters = RefAdapters()
         for i, norm in enumerate(self.pool_norm):
             tap = Tap(norm.normalized_shape)
             tap.load_state_dict(norm.state_dict())
@@ -166,6 +171,7 @@ class Evidence(Fusion):
         with torch.random.fork_rng(devices=[]):  # added parts never change the initial values of the original ones
             torch.manual_seed(torch.initial_seed() % 2**31 + 1)
             self.physical = PhysicalBypass(arch.bypass) if arch.bypass != "none" else None
+            self.chips = ChipNumbers() if arch.chips else None
             self.parts = Decomposition(arch.private == "split") if arch.splits else None
             self.trust = Reliability(gap_s) if arch.reliability == "source_aware" else None
             self.interaction_block = {"latest": LatestImage, "attention": HistoricalAttention,
@@ -178,6 +184,8 @@ class Evidence(Fusion):
         super().fit_scales(by_tool, units)
         if self.physical is not None:
             self.physical.fit(by_tool, units)
+        if self.chips is not None:
+            self.chips.fit(by_tool, units)
 
     def forward(self, b, conditions=None, stream=None):
         old = None if stream is None else stream["base"]
@@ -185,6 +193,10 @@ class Evidence(Fusion):
             conditions = conditions.masked_fill(~b["valid"][..., None], 0.0)
         for tap in self.pool_norm:
             tap.out = None
+        if self.arch.reference:
+            if stream is not None:
+                raise NotImplementedError("the early-reference arm runs on whole sequences only")
+            self.adapters._ref = b["ref"]
         out = super().forward(b, conditions, stream=old)
         fresh, valid = out["fresh"], b["valid"]
         blocks, state = {}, None
@@ -214,6 +226,8 @@ class Evidence(Fusion):
                 blocks["interaction"] = summary.new_zeros(summary.shape)
         if self.physical is not None:
             blocks["physical"] = self.physical(b, self.adapters.scales["physical"])
+        if self.chips is not None:
+            blocks["chips"] = self.chips(b)
         if self.arch.private == "split":
             blocks["private"] = private.flatten(-2)
         if self.bottleneck_block is not None:

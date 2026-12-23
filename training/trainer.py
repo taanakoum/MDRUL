@@ -12,12 +12,14 @@ import numpy as np
 import torch
 from wp05.observation import fit_map
 from wp05.pilot import suites
-from wp05.replay import View, replay, training_view
+from wp05.replay import View, training_view
 from wp06.model import quantiles
 from wp09 import train as wp09
+from wp09.reference import fallback, prefix_reference
 
 from data import endpoints
 from data.batch import fit_assets, pack
+from data.events import deliver
 from models.fusion import Evidence
 from models.mdrul import MDRUL, QUANTILES
 from models.observation import fit_standard
@@ -70,14 +72,20 @@ class Fit:
         events = self.cohort.events[u] if events is None else events
         if train:
             events = endpoints.before_end(events, self.labels.tails[u])
-        return replay(events, view, sampler)[0]
+        return deliver(events, view, sampler)
 
     @staticmethod
     def key(trace):
         return tuple((p.event, p.time, tuple((k, r.key, id(r.payload)) for k, r in p.readings.items()), p.interaction)
                      for p in trace)
 
-    def batch(self, units, traces, keep=False):
+    def contexts(self, units, epoch=None):
+        """Operating settings; one arm hides them for some tools and epochs (WP09's A1c)."""
+        p = self.arm.condition_dropout if epoch is not None else 0.0
+        return [wp09.UNKNOWN_CONTEXT if wp09.condition_hidden(self.seed, epoch, u, p) else self.cohort.context(u)
+                for u in units]
+
+    def batch(self, units, traces, keep=False, contexts=None):
         """Packing depends on the events only, so it is reused; settings are embedded again on every call."""
         key = tuple(units), tuple(map(self.key, traces))
         if key in self.kept:
@@ -87,6 +95,10 @@ class Fit:
             self.recent.move_to_end(key)
         else:
             b = pack(traces, self.assets)
+            if self.arm.architecture.reference:
+                r = prefix_reference(traces)
+                b["ref"] = {k: {q: torch.from_numpy(v) for q, v in r[k].items()} for k in ("x", "mask")}
+                b["ref"]["status"] = torch.from_numpy(r["status"])
             if self.arm.architecture.location == "baseline":
                 age = b["times"].numpy()
                 b["location"] = torch.from_numpy(np.log(np.maximum(self.lifetime.remaining_quantile(0.5, age), 1.0) / 100))
@@ -98,7 +110,7 @@ class Fit:
                 if len(self.recent) > 16:
                     self.recent.popitem(last=False)
         b = dict(b)
-        c = self.conditions([self.cohort.context(u) for u in units])
+        c = self.conditions(self.contexts(units) if contexts is None else contexts)
         b["c_event"] = b["c_interval"] = c[:, None].expand(-1, b["times"].shape[1], -1)
         return b
 
@@ -134,8 +146,8 @@ class Fit:
                         out[i, j, 1] = passes[p.op] - passes.get(p.op - LAG, math.nan)
         return out.to(self.device)
 
-    def example(self, units, traces, clean=None):
-        b = self.batch(units, traces)
+    def example(self, units, traces, clean=None, contexts=None):
+        b = self.batch(units, traces, contexts=contexts)
         n = b["times"].shape[1]
         classes = None
         if self.arm.w("classes"):
@@ -146,7 +158,7 @@ class Fit:
         x = Example(b, self.outcome(units, traces, b), self.tail(units, traces),
                     all(self.labels.tails[u][0] == EXACT for u in units), self.wear_target(traces, n), classes)
         if clean is not None:
-            x.clean = self.batch(units, clean)
+            x.clean = self.batch(units, clean, contexts=contexts)
             x.damaged = robust.damaged_flags(traces, clean, n, self.device)
         return x
 
@@ -163,7 +175,7 @@ class Fit:
                 traces.append(trace)
                 clean.append(plain)
             differs = any(a is not c for a, c in zip(traces, clean))
-            yield units, self.example(units, traces, clean if differs else None)
+            yield units, self.example(units, traces, clean if differs else None, self.contexts(units, epoch))
 
     # ---- training -----------------------------------------------------------------------------------------------
     def run_stage(self, stage):
@@ -233,6 +245,8 @@ class Fit:
         natural = {u: self.replay(u, NATURAL, train=True) for u in self.fit_tools}
         with torch.no_grad():
             self.evidence.fit_scales({u: self.batch([u], [t]) for u, t in natural.items()}, self.fit_tools)
+        if self.arm.architecture.reference:
+            self.evidence.adapters.set_fallback(fallback(natural))
         if self.init is not None:  # pretrained adapters of the same role; scales stay those of this fit
             self.init(self)
         if self.evidence.wear_head is not None:

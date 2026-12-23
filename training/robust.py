@@ -1,9 +1,10 @@
 """Training views of the robustness arm: 50% untouched, 30% outages, 20% damaged recordings or photos (guide 6.4)."""
 from dataclasses import replace
 
-from wp05.replay import SUBSETS, Sampler, View, replay
+from wp05.replay import SUBSETS, Sampler, View
 
 from data.endpoints import before_end
+from data.events import deliver
 from objectives.robustness import damaged_flags  # noqa: F401
 
 HELD_OUT = {("force", "drift"), ("image", "obstruction")}  # never trained on; kept to test unfamiliar damage
@@ -38,4 +39,4 @@ def draw(fit, epoch, u):
         return trace, trace
     events = damage(fit.cohort.events[u], fit.cohort.damaged[spec[:2]][u], *spec[2:])
     tail = fit.labels.tails[u]
-    return replay(before_end(events, tail), v)[0], replay(before_end(fit.cohort.events[u], tail), v)[0]
+    return deliver(before_end(events, tail), v), deliver(before_end(fit.cohort.events[u], tail), v)

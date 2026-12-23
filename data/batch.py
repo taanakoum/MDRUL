@@ -62,6 +62,12 @@ def pack(views, assets):
             for a, roots in p.ancestry.items():
                 for c, more in p.ancestry.items():
                     other[i, j, "FIT".index(a), "FIT".index(c)] = not set(roots) & set(more)
+    chips, chip_time = np.full((*shape, 8), np.nan, np.float32), np.zeros(shape)
+    for i, view in enumerate(views):
+        for j, p in enumerate(view):
+            if hasattr(p, "chips"):
+                chips[i, j], chip_time[i, j] = p.chips, p.chip_time
+    b["chips"], b["chip_time"] = torch.from_numpy(chips), torch.from_numpy(chip_time)
     b["joint_relative"] = torch.from_numpy(relative)
     b["other_root"] = torch.from_numpy(other)
     return b

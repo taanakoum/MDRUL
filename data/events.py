@@ -34,6 +34,32 @@ def table(packets):
     return rows
 
 
+def deliver(events, view, sampler=None):
+    """WP05 replay. Chip photos only register a source: their packets are dropped, and later packets carry the numbers of
+    the newest delivered one as `chips` (values, change from the first four passes) with its time `chip_time`."""
+    from wp05.replay import replay
+
+    if not any(e.key.endswith("/chip") for e in events):
+        return replay(events, view, sampler)[0]
+    values = {e.key: next(r for r in e.raw).payload["chips"] for e in events if e.key.endswith("/chip")}
+    taken = {e.key: e.time for e in events if e.key in values}
+    out, early, newest = [], [], None
+    for p in replay(events, view, sampler)[0]:
+        name = p.event.removesuffix("/delayed")
+        if name in values:
+            arrives = p.event.endswith("/delayed") == bool(view.delay)
+            if arrives and "I" in p.requested:
+                reference = np.median(early, 0) if early else np.full(4, np.nan)
+                newest = np.r_[values[name], values[name] - reference], taken[name]
+                if p.op <= 4:
+                    early.append(values[name])
+            continue
+        if newest is not None:
+            p.chips, p.chip_time = newest
+        out.append(p)
+    return out
+
+
 def fingerprint(batch):
     """SHA-256 of a packed batch: values, masks, clocks, ages, quality and references together."""
     h = hashlib.sha256()

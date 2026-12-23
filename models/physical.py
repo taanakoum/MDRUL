@@ -14,6 +14,25 @@ def supported(axes):
     return torch.cat((axes.repeat_interleave(16, -1), pairs, pairs, axes, axes), -1)
 
 
+class ChipNumbers(nn.Module):
+    """Statistics of the newest delivered chip photo, their change from the first passes, and its age: 17 -> 16."""
+
+    def __init__(self):
+        super().__init__()
+        self.scale = CoordinateScale(8)
+        self.net = nn.Sequential(nn.Linear(17, 16), nn.GELU())
+
+    def fit(self, by_tool, units):
+        self.scale.fit({u: (b["chips"], b["chips"].isfinite()) for u, b in by_tool.items()}, units)
+
+    def forward(self, b):
+        known = b["chips"].isfinite() & self.scale.known
+        on = known.any(-1, keepdim=True) & b["valid"][..., None]
+        age = torch.where(on[..., 0], b["times"] - b["chip_time"], 0.0).clamp_min(0)
+        x = torch.cat((self.scale(b["chips"], known), known, torch.log1p(age / 100)[..., None].to(b["chips"].dtype)), -1)
+        return self.net(x) * on
+
+
 class PhysicalBypass(nn.Module):
     """mode: "zero" (same size, no information), "absolute" or "relative" (absolute and relative values)."""
 

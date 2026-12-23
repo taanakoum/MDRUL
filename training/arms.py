@@ -21,8 +21,8 @@ class Arm:
     stages: tuple = STAGES       # "tune" in place of "joint" also trains the evidence part (S7b)
     joint_hmm_rate: float = 1e-3  # WP09's value; the guide proposes 1e-4
     damaged: bool = False        # corrupted recordings and photos in training
-    text: str = "log"            # log, force, none, shuffled
-    chips: bool = False          # chip statistics as numbers
+    text: str = "log"            # log, words, force, none, shuffled
+    condition_dropout: float = 0.0  # WP09's A1c, for datasets with real operating settings
     endpoint: str = "released"   # released, inspection
     pretrain: tuple = ()         # S1a, S1b, S2, S3; needs the owner's approval
     seed_offset: int = 0
@@ -51,7 +51,7 @@ def load(path=None):
         base = build(parent) if parent in raw else Arm(name, parent, "")
         arch = {**vars(base.architecture), **r.pop("architecture", {})}
         weights = {**base.weights, **r.pop("weights", {})}
-        kept = {k: getattr(base, k) for k in ("stages", "joint_hmm_rate", "damaged", "text", "chips", "endpoint", "pretrain")}
+        kept = {k: getattr(base, k) for k in ("stages", "joint_hmm_rate", "damaged", "text", "condition_dropout", "endpoint", "pretrain")}
         r = {k: tuple(v) if isinstance(v, list) else v for k, v in r.items()}
         done[name] = Arm(name, parent, r.pop("change"), Architecture(**arch), weights, **{**kept, **r})
         return done[name]

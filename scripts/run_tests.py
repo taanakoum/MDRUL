@@ -18,7 +18,7 @@ def classes():
     for path in sorted((ROOT / "tests").glob("test_*.py")):
         for node in ast.parse(path.read_text(encoding="utf8")).body:
             if isinstance(node, ast.ClassDef) and any(isinstance(x, ast.FunctionDef) and x.name.startswith("test")
-                                                      for x in node.body):
+                                                      for x in node.body):  # a class with inherited tests only is not found
                 yield f"tests.{path.stem}.{node.name}"
 
 

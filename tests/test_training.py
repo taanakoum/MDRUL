@@ -43,9 +43,11 @@ def quiet(message):
 
 
 class Parity(unittest.TestCase):
+    arms = (("A1", Architecture()), ("A0", Architecture(fusion="F0")))
+
     def test_an_arm_without_changes_gives_the_original_weights_and_forecasts(self):
         c, lab, tails = cohort()
-        for name, arch in (("A1", Architecture()), ("A0", Architecture(fusion="F0"))):
+        for name, arch in self.arms:
             old = wp09.fit_and_forecast("nonastreda", 0, name, 0, "inner0", c.fold, c.series,
                                         {u: tails[u] for u in c.fold["train"]},
                                         {e: y for e, y in lab.eligible.items() if e.split("/")[0] in c.fold["train"]},
@@ -62,6 +64,19 @@ class Parity(unittest.TestCase):
                 for view, p in views.items():
                     for k in ("events", "tau_s", "mean", "passage", "lo", "median", "hi", "realized"):
                         self.assertEqual(new[u][view][k], p[k], f"{u} {view} {k}")
+
+
+class ParityOther(Parity):
+    """WP09's remaining controls: relative embeddings and three operating regimes."""
+    arms = (("A1r", Architecture(reference=True)), ("A2", Architecture(regimes=3)))
+
+    def test_hidden_settings_match_the_original_rule(self):
+        c, lab, _ = cohort()
+        fit = Fit(Arm("A1c", "A1", "", condition_dropout=0.3), c, lab, roles(c), log=quiet)
+        hidden = [fit.contexts(["S00"], e)[0] is wp09.UNKNOWN_CONTEXT for e in range(200)]
+        self.assertEqual(hidden, [wp09.condition_hidden(0, e, "S00", 0.3) for e in range(200)])
+        self.assertAlmostEqual(sum(hidden) / 200, 0.3, delta=0.1)
+        self.assertIsNot(fit.contexts(["S00"])[0], wp09.UNKNOWN_CONTEXT)
 
 
 class Separation(unittest.TestCase):
