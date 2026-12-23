@@ -182,6 +182,22 @@ class Attention(unittest.TestCase):
         self.assertAlmostEqual(float(beta), 0.9, delta=0.01)  # attention starts with a 10% share
 
 
+class HealthClasses(unittest.TestCase):
+    def test_every_state_row_sums_to_one_and_only_the_given_posterior_counts(self):
+        from models.state_mapping import StateToLabel
+
+        torch.manual_seed(0)
+        m = StateToLabel()
+        with torch.no_grad():
+            m.rest.copy_(torch.randn(3, dtype=torch.float64))
+        rows = m.matrix()
+        self.assertTrue(torch.allclose(rows.sum(-1), torch.ones(4, dtype=torch.float64), atol=1e-12))
+        self.assertTrue((rows[:, 1].diff() > 0).all())  # later stages are never less likely to be used
+        g = torch.rand(5, 4, dtype=torch.float64).softmax(-1)
+        self.assertTrue(torch.allclose(m(g), torch.stack([sum(g[i, s] * rows[s] for s in range(4)) for i in range(5)]), atol=1e-12))
+        self.assertTrue(torch.equal(m(torch.eye(4, dtype=torch.float64)), rows))
+
+
 class Parts(unittest.TestCase):
     def test_trust_reads_agreement_only_from_other_physical_sources(self):
         torch.manual_seed(0)

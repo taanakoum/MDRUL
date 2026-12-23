@@ -39,3 +39,5 @@ Commit `07de0dc` is the pin. Later entries come from `d82e40c` (branch `labels/n
 | 2026-12-23 | Leave-one-tool-out ridge on time, chip and workpiece statistics (694, 635, 590, 545 s) | Nonastreda, all 10 | Q5: chip-only arm |
 | 2026-12-23 | Wear increments by distance in passes | Nonastreda, all 10 | Q5: increments at four passes |
 | 2026-12-23 | Newest HMM-model lab logs (`hdp_lab` l1-l5), inner results | Nonastreda, all 10 | Lesson L19 |
+| 2026-12-23 | HMM-model run IT-000, **inner** errors of A0 (667 s), A1 (673 s) and elapsed life (714 s), read while planning run times | Nonastreda, all 10 | None on design |
+| 2026-12-23 | Record format of the label files (first record of T1) | Nonastreda T1 | None |

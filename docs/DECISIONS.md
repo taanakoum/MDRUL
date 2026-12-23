@@ -75,3 +75,43 @@ and thread count, so any difference would come from the wrapper.
 The HMM-model root-cause log (`3810248:RCA_LOG.md`, IT-007) traced the failures to a test that compared made-up digests with
 the real files, because the cluster sets `HF_HUB_CACHE`. The checkpoint was never wrong. The pinned files were downloaded
 here from the publisher and match `configs/encoders.json`.
+
+## D-013, 2026-12-23: continue without stopping after each step
+
+The owner wrote "react dynamically and finish the project and prepare for ruche". Read as: move from step to step without
+waiting. Everything that needs explicit approval still stops: LoRA, encoder swaps, QIT-CEMC, a change of the primary
+endpoint, runs of the pretraining stages S1 to S3, and every cluster submission.
+
+**Consequence for the order of work.** Step 2's comparison on real data waits for a free computer, so code for later steps
+was written meanwhile. No real result of a later step may be produced before that comparison passes.
+
+## D-014, 2026-12-23: one trainer for controls and candidates
+
+`training/trainer.py` with every option off gives the same weights, curves and forecasts as WP09 for A0, A1, A1r and A2 on
+synthetic tools, bit for bit (`tests/test_training.py`). Controls and candidates therefore run through the same code. All
+arms keep WP09's learning rates; the guide's state-model rate of 1e-4 is its own arm (`m11_rate`).
+
+## D-015, 2026-12-23: chip photos are a source of the text
+
+The log text has two parents, the force recording and the previous chip photo. Losing one leaves the text built from the
+other. Because the chip photo is independent of the force recording, F1's interaction becomes active on force-and-text
+events; arm `t_force` keeps the original single parent. **Limit:** the early-chip reference inside a text is not rewritten
+when only an early chip photo is lost, which happens in some random training blocks at passes 1 to 4 and in no test view.
+
+## D-016, 2026-12-23: the registered ladder and its order
+
+`configs/experiments.yaml` holds 47 arms in 5 waves, each with one parent and one change; a test enforces this. Weights the
+guide leaves open are starting settings: 300 s risk 0.1, rank 0.1, confidence 0.1. Wave 5 (pretraining) is marked for
+approval and the planner refuses it. Later waves start only after the earlier one is read and recorded.
+
+## D-017, 2026-12-23: test labels are joined once, after a committed freeze
+
+Refit results contain no test label. `evaluation/report.py final` refuses to run until `docs/release/frozen.json`, which holds
+arms, configurations, fitted post-processing and forecast hashes, is committed. It writes its line to
+`docs/EXPOSURE.md` before it reads a label.
+
+## D-018, 2026-12-23: the cluster runs on processors, not GPUs (proposed)
+
+The model is small: HMM-model's runbook measured a laptop GPU 2.1 times slower than one processor thread, and expected CPU
+nodes to be about as fast as an A100. The scripts request CPU nodes only. A GPU path is not provided. The first job is one
+timed role; no wave is submitted before its cost is known and approved.

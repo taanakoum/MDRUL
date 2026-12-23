@@ -111,16 +111,19 @@ def classes(p, truth):
                 log_loss=float(-np.mean(y * np.log(q) + (1 - y) * np.log(1 - q))))
 
 
-def gate(candidate, parent, kind="accuracy", near=None):
+LIMITS = dict(accuracy_gain=0.03, robustness_gain=0.05, robustness_margin_s=10, flag_natural=0.02, flag_near_end=0.05)
+
+
+def gate(candidate, parent, kind="accuracy", limits=LIMITS):
     """Guide 12.3 screens. candidate and parent: {tool: scores}. A practical screen, not a significance test."""
     d = paired(candidate, parent)
     out = dict(relative_mae=d["relative"], ci95_s=d["ci95_s"], improved=d["improved"], tools=d["tools"])
-    out["flag_natural_worse"] = d["relative"] > 0.02
+    out["flag_natural_worse"] = d["relative"] > limits["flag_natural"]
     both = [u for u in candidate if candidate[u].get("near_over_s") is not None and parent[u].get("near_over_s") is not None]
     if both:
         a, b = (np.mean([x[u]["near_over_s"] for u in both]) for x in (candidate, parent))
         out["near_over_change"] = float((a - b) / b) if b > 0 else None
-        out["flag_near_end"] = bool(b > 0 and (a - b) / b > 0.05)
+        out["flag_near_end"] = bool(b > 0 and (a - b) / b > limits["flag_near_end"])
     if kind == "accuracy":
-        out["passes"] = d["relative"] <= -0.03
+        out["passes"] = d["relative"] <= -limits["accuracy_gain"]
     return out

@@ -162,27 +162,32 @@ class StreamingFull(Fed):
 
 
 class Feeding(Fed):
+    def answers(self, net, b, n, valid):
+        """Every output, the loss and every gradient, on the real events only."""
+        net.zero_grad()
+        o = net.predict(net.encode(b, grad=True))
+        y = torch.where(b["query"], 1500 - b["times"], torch.nan)
+        value = objective(o, y, b["query"], torch.full((3,), 50.0, dtype=torch.float64), "joint")[0]
+        value.backward()
+        return {**{k: o[k][:, :n][valid].detach() for k in KEYS}, "loss": value.detach(),
+                **{f"grad {k}": p.grad.clone() for k, p in net.named_parameters() if p.grad is not None}}
+
     def test_padded_events_change_no_output_no_loss_and_no_gradient(self):
+        """float32: the values in the padding must not matter at all. float64: nor may its length; in float32 another
+        length alone rounds differently by about 1e-8 (docs/PROBLEMS.md P10)."""
         for name, arch in ARMS.items():
             net, a = fx.model(arch, self.data)
             b = fx.batch(list(self.views["natural"].values()), a)
-            results = []
-            for x in (b, pad(b, 3, 1e6)):
-                net.zero_grad()
-                e = net.encode(x, grad=True)
-                o = net.predict(e)
-                n = b["valid"].shape[1]
-                y = torch.where(x["query"], 1500 - x["times"], torch.nan)
-                value = objective(o, y, x["query"], torch.full((3,), 50.0, dtype=torch.float64), "joint")[0]
-                value.backward()
-                results.append(({k: o[k][:, :n][b["valid"]] for k in KEYS}, value,
-                                {k: p.grad for k, p in net.named_parameters() if p.grad is not None}))
-            for k in KEYS:
-                close(self, results[1][0][k], results[0][0][k], f"{name} {k}")
-            close(self, results[1][1], results[0][1], name)
-            for k, g in results[0][2].items():
-                self.assertTrue(results[1][2][k].isfinite().all(), k)
-                close(self, results[1][2][k], g, f"{name} grad {k}", 1e-5)
+            n, valid = b["valid"].shape[1], b["valid"]
+            one, two = (self.answers(net, pad(b, 3, v), n, valid) for v in (1e6, -7.5))
+            for k in one:
+                self.assertTrue(one[k].isfinite().all() and torch.equal(one[k], two[k]), f"{name} {k}")
+            net.double()
+            with mock.patch.object(torch.Tensor, "float", torch.Tensor.double):
+                plain, padded = (self.answers(net, _double(x), n, valid) for x in (b, pad(b, 3, 1e6)))
+            self.assertEqual(set(plain), set(padded))
+            for k in plain:
+                close(self, padded[k], plain[k], f"{name} {k}", 1e-12)
 
     def test_an_event_with_nothing_new_moves_the_state_only_when_time_passes(self):
         for name in ("parent", "full"):

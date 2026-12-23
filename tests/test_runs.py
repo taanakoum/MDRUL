@@ -34,9 +34,7 @@ class Registry(unittest.TestCase):
             changed = {k for k, v in vars(a.architecture).items() if v != getattr(p.architecture, k)}
             changed |= {k for k in fields if getattr(a, k) != getattr(p, k)}
             changed |= {k for k in {*a.weights, *p.weights} if a.w(k) != p.w(k)}
-            pair = {"wear", "classes"} & changed  # a head and its own loss are one intervention
-            self.assertLessEqual(len(changed), 1, (name, changed, pair))
-            self.assertEqual(len(changed), 1, name)
+            self.assertEqual(len(changed), 1, (name, changed))  # a head and its own loss share one name
 
     def test_the_first_arms_are_the_original_controls(self):
         arms = load()
@@ -66,7 +64,7 @@ class Registry(unittest.TestCase):
             sizes[name] = sum(p.numel() for p in MDRUL(a.architecture, Evidence(a.architecture, 100.0), m, 1000.0).parameters())
         self.assertLess(max(sizes.values()), 450_000, sizes)
         self.assertEqual(sizes["m1_zero"], sizes["m1_physical"])
-        self.assertEqual(sizes["m4_zero"], sizes["m4_latest"] if sizes["m4_zero"] == sizes["m4_latest"] else sizes["m4_zero"])
+        self.assertEqual(sizes["m4_zero"], sizes["m4_latest"])
 
 
 class Runner(unittest.TestCase):

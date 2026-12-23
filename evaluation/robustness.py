@@ -1,6 +1,8 @@
 """Error under outages and damage, always next to the undisturbed error (guide 12.2)."""
 import numpy as np
 
+from evaluation.metrics import LIMITS
+
 NATURAL = "physical/natural"
 
 
@@ -32,7 +34,9 @@ def degradation(per_view):
     return dict(per_tool=rise, mean_s=float(np.mean(list(rise.values()))))
 
 
-def gate(candidate, parent, margin_s=10.0):
+def gate(candidate, parent, limits=LIMITS):
     """5% less degradation; where the parent hardly degrades, an absolute margin of 10 s is used instead."""
     a, b = degradation(candidate)["mean_s"], degradation(parent)["mean_s"]
-    return dict(candidate_s=a, parent_s=b, passes=bool(a <= 0.95 * b) if b >= margin_s else bool(a <= b - margin_s))
+    margin_s = limits["robustness_margin_s"]
+    enough = a <= (1 - limits["robustness_gain"]) * b if b >= margin_s else a <= b - margin_s
+    return dict(candidate_s=a, parent_s=b, passes=bool(enough))

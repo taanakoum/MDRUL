@@ -22,8 +22,23 @@ uv venv --python 3.11 <env-folder>
 uv pip sync --python <env-folder> requirements.lock
 cp paths.example.yaml paths.local.yaml      # then edit
 python -B scripts/build_manifest.py --check
-python -B -m unittest discover -s tests
+python -B scripts/run_tests.py --jobs 3       # same tests as `unittest discover -s tests`, in parallel processes
 ```
+
+## Run
+
+| Task | Command |
+|---|---|
+| Step 2: compare with the original on real data | `python -B scripts/run_parity.py prepare`, then `inputs`, `fits`, `scores`, `compare` |
+| Features of the main cohort | `python -B -m data.features force`, then `image`, `text`, `check` |
+| One role of one arm | `python -B -m training.refit wp09_A1 0 inner0` |
+| Many fits | `python -B -m training.jobs plan --wave 1 --elements 10 --name wave1`, then `run`, `status` |
+| Inner comparison | `python -B -m evaluation.report screen --arms wp09_A1 m1_zero m1_physical` |
+| Final comparison | `evaluation.report freeze`, commit, `evaluation.report final` |
+| Damage curves from a saved fit | `python -B -m evaluation.stress ARM FOLD ROLE` |
+
+Arms are in [configs/experiments.yaml](configs/experiments.yaml), the shared protocol in [configs/training.yaml](configs/training.yaml).
+Cluster: [docs/RUCHE.md](docs/RUCHE.md). Problems and their solutions: [docs/PROBLEMS.md](docs/PROBLEMS.md).
 
 ### Repeat the data audit
 

@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 import data.source  # noqa: E402,F401
 import numpy as np  # noqa: E402
 
-from evaluation import report  # noqa: E402
+from evaluation import metrics, recompute, report  # noqa: E402
 from evaluation.metrics import Mixture  # noqa: E402
 from tests.test_training import cohort  # noqa: E402
 from training import refit  # noqa: E402
@@ -81,6 +81,12 @@ class Tables(unittest.TestCase):
         self.assertAlmostEqual(b["degradation_s"], 0.1 * np.mean(list(true.values())), places=6)
         self.assertEqual(set(out["controls"]) >= {"constant", "elapsed_life", "age_only"}, True)
         self.assertIn("m1_physical", report.text(out))
+        self.assertLess(recompute.check(out), 1e-9)
+        out["arms"]["wp09_A1"]["scores"]["nll"] += 1e-3
+        self.assertGreater(recompute.check(out), 1e-5)
+
+    def test_registered_limits_are_the_ones_applied(self):
+        self.assertEqual(refit.settings()["screens"], metrics.LIMITS)
 
     def test_test_labels_are_joined_only_after_a_committed_freeze(self):
         with self.assertRaises(PermissionError):
@@ -98,6 +104,7 @@ class Tables(unittest.TestCase):
             true = np.mean([np.mean([self.lab.eligible[str(e)] for e in self.c.series[u].ids]) for u in test])
             self.assertAlmostEqual(out["arms"]["m1_physical"]["raw"]["mean"], 0.1 * true, places=6)
             self.assertLess(out["arms"]["m1_physical"]["against_parent"]["mean_s"], 0)
+            self.assertLess(recompute.check(out, True, self.lab.eligible), 1e-9)
             path = refit.location("wp09_A1", 0, 0, "refit", self.n)
             r = json.loads(path.read_bytes())
             next(iter(r["predictions"].values()))[VIEWS[0]]["mean"][0] += 1

@@ -1,7 +1,7 @@
 # MDRUL build plan
 
-**Status:** layout and plan approved by the owner on 2026-12-22. Step 1 (audit) is done and waits for review
-(`docs/progress/step-01.md`). No model has been trained.
+**Status (2026-12-23):** step 1 is done. Code and tests for steps 2 to 11 and for wear adaptation (step 12) are written; no real model has been trained. Step 2 waits for a free
+computer to compare with the original on real data, and nothing later may produce a result before it (`docs/PROBLEMS.md`, D-013).
 
 **Question:** does source-aware use of new evidence and earlier inspections improve remaining-life and wear prediction on
 a tool the model has never seen, beyond simple exposure and descriptor controls?

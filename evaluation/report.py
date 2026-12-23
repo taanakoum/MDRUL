@@ -134,8 +134,8 @@ def screen(names, seeds=(0,), rotations=4, folds=tuple(range(10))):
         against = {k: v for k, v in ctrl.items() if k in ("constant", "elapsed_life")}
         if parent in done:
             against[parent] = done[parent]["raw"]
-            row["accuracy_screen"] = metrics.gate(c["raw"], done[parent]["raw"])
-            row["robustness_screen"] = robustness.gate(c["views"], done[parent]["views"])
+            row["accuracy_screen"] = metrics.gate(c["raw"], done[parent]["raw"], limits=refit.settings()["screens"])
+            row["robustness_screen"] = robustness.gate(c["views"], done[parent]["views"], limits=refit.settings()["screens"])
         row["difference_s"] = {k: {x: v for x, v in metrics.paired(c["raw"], ref).items() if x != "per_tool"} for k, ref in against.items()}
         out["arms"][n] = row
     return out
@@ -219,7 +219,7 @@ def final():
             rows.setdefault(x["arm"], {}).setdefault(u, []).append(dict(
                 raw=scored[NATURAL], views=scored, blend=blended,
                 filter_existing_m3=metrics.forecast(stability.filtered(by_view[NATURAL], post["gain"]), lab.eligible)))
-    out = dict(kind="outer, sealed forecasts", fits=len(f["fits"]), arms={})
+    out = dict(kind="outer, sealed forecasts", fits=len(f["fits"]), arms={}, **{k: f[k] for k in ("rotations", "seeds", "folds")})
     kinds = ("raw", "filter_existing_m3", "blend")
     scores = {a: {k: {u: average([r[k] for r in v]) for u, v in d.items()} for k in kinds} for a, d in rows.items()}
     parents = load()
