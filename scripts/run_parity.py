@@ -77,7 +77,7 @@ def prepare():
 
 def fit(side, arch, fold, role):
     task = ["nonastreda", fold, arch, 0, role]
-    args = ["-m", "wp09.train", *task] if side == "original" else ["-m", "training.trainer", *task, "--out", OUT[side]]
+    args = ["-m", "wp09.train", *task] if side == "original" else ["-m", "training.wp09_fit", *task, "--out", OUT[side]]
     start = time.monotonic()
     must(call(side, args, f"{arch}-fold{fold}-{role}", FIT_NEEDS))
     print(f"{side:8s} {arch} fold {fold} {role}: {time.monotonic() - start:.0f} s including waiting", flush=True)

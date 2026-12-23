@@ -42,7 +42,7 @@ def main():
             ran = next((line for line in log.splitlines() if line.startswith("Ran ")), "did not run")
             print(f"{'FAIL' if code else 'ok  '} {name}  {ran}, {seconds:.0f}s in all", flush=True)
             if code:
-                print(log[-6000:], flush=True)
+                print(log[-2500:], flush=True)
     print(f"{len(names) - failed} of {len(names)} test classes passed")
     sys.exit(bool(failed) or not names)
 

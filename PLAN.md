@@ -68,7 +68,7 @@ Order as in guide §11.3. Every step ends with all tests run, `docs/progress/ste
 |---|---|---|---|---|
 | 0 | Layout, pinned submodule, manifest, rules, ledgers, environment | `manifest.json`, `scripts/` | Manifest, folds | Your approval of this plan |
 | 1 | Audit of every §2 count, for the release and for the extended inputs; source graph; text audit | `data/release.py`, `data/provenance.py`, `configs/datasets.yaml` | Split integrity | Every mismatch with the guide listed |
-| 2 | Unmodified A0 and A1 through a wrapper | `data/events.py`, `training/trainer.py`, `evaluation/baseline.py` | Reproducibility, report-label isolation | Match within the source tolerance (1e-9 relative for scores) |
+| 2 | Unmodified A0 and A1 through a wrapper | `data/events.py`, `training/wp09_fit.py`, `evaluation/baseline.py` | Reproducibility, report-label isolation | Match within the source tolerance (1e-9 relative for scores) |
 | 3 | Three synthetic tools; batch, event-by-event and resumed streaming | `models/memory.py`, `tests/fixtures/` | Streaming, empty event, padding, duplicate source, unknown quality, reference, future mutation | All modes agree near 1e-8 |
 | 4 | Exact, right-censored and interval outcomes, end to end | `data/endpoints.py`, `data/censoring.py`, `objectives/survival.py` | CTMC, four stages, mixture, censoring, interval | Exact-only mode equals the source objective |
 | 5 | Minimal model, then one at a time: descriptor bypass, wear target, wear increments, photo statistics, baseline blend | `models/{adapters,physical,observation,wear,prognostics}.py` | Gradient path, calibration scope | M1-M3 screens against parent and controls |
