@@ -35,6 +35,7 @@ from training.pretrain import Pretrain
 from training.trainer import Fit
 
 CODE = ("data", "models", "objectives", "training")
+EQUAL = ROOT / "docs/audit/code-equivalence.json"
 
 
 @lru_cache
@@ -88,8 +89,19 @@ def location(arm, k, seed, role, rotations):
     return runs() / f"{arm}/seed{seed}/r{rotations}/fold{k}/{role}.json"
 
 
+def accepted(config):
+    """This configuration and every older one that a change of code was shown to leave alone: scripts/check_code_change.py
+    trained the same role again and found the same weights, history and forecasts to the last bit."""
+    rows = json.loads(EQUAL.read_bytes()) if EQUAL.exists() else []
+    out, before = {config}, None
+    while before != out:
+        before = set(out)
+        out |= {r["old_config"] for r in rows if r["new_config"] in out}
+    return out
+
+
 def finished(path, config):
-    return path.exists() and json.loads(path.read_bytes())["config_sha256"] == config
+    return path.exists() and json.loads(path.read_bytes())["config_sha256"] in accepted(config)
 
 
 def inner_roles(rotations):
@@ -99,7 +111,7 @@ def inner_roles(rotations):
 def inner_results(arm, k, seed, rotations, config):
     """Every inner result of one outer fold. All must exist and share one configuration and device type."""
     out = [json.loads(location(arm, k, seed, r, rotations).read_bytes()) for r in inner_roles(rotations)]
-    if {r["config_sha256"] for r in out} != {config}:
+    if not {r["config_sha256"] for r in out} <= accepted(config):
         raise RuntimeError("inner results of another configuration: rerun them before the refit")
     if {r["device"] for r in out} != {wp09.run_device().type}:
         raise RuntimeError("inner results come from another kind of device")

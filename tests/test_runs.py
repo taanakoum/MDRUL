@@ -67,6 +67,46 @@ class Registry(unittest.TestCase):
         self.assertEqual(sizes["m4_zero"], sizes["m4_latest"])
 
 
+class Reach(unittest.TestCase):
+    """A part that cannot change the forecast would make its arm a repeat of the parent with another random start."""
+
+    def test_every_added_part_of_every_arm_reaches_the_forecast(self):
+        from models.fusion import Evidence
+        from tests.fixtures import tools as fx
+
+        data = fx.tools()
+        a, views, seen = fx.assets(data), fx.packets(data), set()
+        for name, arm in load().items():
+            arch = arm.architecture
+            if arch in seen or arch.reference:  # the early-reference arm adds no part
+                continue
+            seen.add(arch)
+            torch.manual_seed(0)
+            e = Evidence(arch).eval()
+
+            def batch(v):
+                b = fx._located(fx.batch(v, a), arch.location == "baseline")
+                b["chips"] = torch.randn(b["chips"].shape)
+                return b
+            e.fit_scales({u: batch([v]) for u, v in views.items()}, sorted(data))
+            b = batch(list(views.values()))
+            out = e(b, b["c_event"])
+            total = out["direct"].square().sum()
+            if "observation" in out:
+                total = total + out["observation"].square().sum()
+            total.backward()
+            idle = {m for m in ("physical", "chips", "parts", "trust", "interaction_block", "bottleneck_block")
+                    if getattr(e, m) is not None and not any(p.grad is not None and p.grad.abs().sum() > 0 for p in getattr(e, m).parameters())}
+            if arch.bypass == "zero":
+                idle.discard("physical")
+            if arch.interaction == "zero":
+                idle -= {"interaction_block", "parts"}
+            self.assertEqual(idle, set(), name)
+            if arch.private != "none":
+                for m in range(3):  # force, photo and text
+                    self.assertGreater(float(e.parts.shared[m][0].weight.grad.abs().sum()), 0, (name, m))
+
+
 class Runner(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -128,6 +168,24 @@ class Runner(unittest.TestCase):
         other = {"x": Arm("x", "wp09_A1", "test", Architecture(bypass="absolute", wear="level"), dict(wear=0.4))}
         with self.assertRaisesRegex(RuntimeError, "another configuration"):
             refit.run("x", 0, "refit", rotations=self.n, arms=other, log=quiet)
+
+    def test_older_results_count_only_when_the_new_code_gave_the_same_bits(self):
+        from scripts.check_code_change import compare
+
+        rows = [dict(old_config="a", new_config="b"), dict(old_config="b", new_config="c"), dict(old_config="x", new_config="y")]
+        path = Path(self.folder.name) / "equal.json"
+        path.write_text(json.dumps(rows))
+        with mock.patch.object(refit, "EQUAL", path):
+            self.assertEqual([refit.accepted(k) for k in "cbay"], [{"a", "b", "c"}, {"a", "b"}, {"a"}, {"x", "y"}])
+            result = Path(self.folder.name) / "r.json"
+            result.write_text(json.dumps(dict(config_sha256="a")))
+            self.assertTrue(refit.finished(result, "c"))
+            self.assertFalse(refit.finished(result, "y"))
+        old = dict(weights_sha256="1", predictions_sha256="2", features_sha256="3", fit_scope=[], monitor_scope=[], query_scope=[],
+                   history=dict(fusion=dict(curve=[1.0], best_epoch=1, wall_s=5.0)))
+        slower = {**old, "history": dict(fusion=dict(curve=[1.0], best_epoch=1, wall_s=9.0))}
+        other = {**old, "weights_sha256": "9", "history": dict(fusion=dict(curve=[1.0000001], best_epoch=1, wall_s=5.0))}
+        self.assertEqual((compare(old, slower), compare(old, other)), ([], ["weights_sha256", "history"]))
 
     def test_a_locked_role_is_not_run_twice(self):
         with refit.Lock(refit.location("x", 7, 0, "inner0", self.n)), self.assertRaises(FileExistsError):

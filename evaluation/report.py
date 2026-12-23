@@ -218,7 +218,7 @@ def freeze(names, seeds, rotations, folds=tuple(range(10))):
             config = refit.config_sha256(load()[n], s, rotations)
             for k in folds:
                 r = json.loads(refit.location(n, k, s, "refit", rotations).read_bytes())
-                if r["config_sha256"] != config or refit.sha(r["predictions"]) != r["predictions_sha256"]:
+                if r["config_sha256"] not in refit.accepted(config) or refit.sha(r["predictions"]) != r["predictions_sha256"]:
                     raise RuntimeError(f"{r['run_id']}: configuration or forecasts changed")
                 fits[r["run_id"]] = dict(arm=n, seed=s, fold=k, predictions_sha256=r["predictions_sha256"], config_sha256=config,
                                          postprocess=postprocess(refit.inner_results(n, k, s, rotations, config)))
