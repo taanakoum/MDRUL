@@ -17,7 +17,8 @@ from objectives import contrastive, vicreg
 from objectives.masked_features import MaskedForce, hide
 from objectives.temporal import NextPass, Teacher
 
-CEILING = {"S1a": 50, "S1b": 50, "S2": 40, "S2_wear": 40, "S3": 30}
+CEILING = {"S1a": 50, "S1b": 50, "S2": 40, "S2_same": 40, "S2_wear": 40, "S3": 30, "S3_unordered": 30}
+# S2: passes close in time share the target; S2_same: only the same pass; S2_wear: passes close in measured wear
 NATURAL = View("physical")
 WEAR_WIDTH = 10.0  # um, about the noise of one wear reading
 
@@ -64,15 +65,15 @@ class Pretrain:
         fit, e = self.fit, self.evidence
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(1000 + fit.seed)
-            self.extra = {"S1a": MaskedForce, "S1b": lambda: nn.Linear(64, 32), "S3": NextPass}.get(stage, Raw)().to(fit.device)
+            self.extra = {"S1a": MaskedForce, "S1b": lambda: nn.Linear(64, 32), "S3": NextPass, "S3_unordered": NextPass}.get(stage, Aligner)().to(fit.device)
         trained = [(m, 3e-4 if stage.startswith("S1") else 1e-4) for m in (e.adapters,)] + \
                   [(Pool(e), 3e-4 if stage.startswith("S1") else 1e-4)]
         if not stage.startswith("S1"):
             if e.parts is None:
                 raise ValueError(f"{stage} needs the shared projection (an arm with attention or a private part)")
-            trained.append((e.parts, 1e-4 if stage == "S3" else 3e-4))
+            trained.append((e.parts, 1e-4 if stage.startswith("S3") else 3e-4))
         trained.append((self.extra, 3e-4))
-        self.teacher = Teacher(Student(e)) if stage == "S3" else None
+        self.teacher = Teacher(Student(e)) if stage.startswith("S3") else None
         steps = math.ceil(len(fit.fit_tools) / wp09.P["tools_per_update"])
         opt, schedule = wp09.optimizer(trained, CEILING[stage] * steps)
         epochs = CEILING[stage] if fit.epochs is None else fit.epochs[stage]
@@ -116,29 +117,33 @@ class Pretrain:
         if stage == "S1b":
             return self.relit(u, b, rng)
         if stage.startswith("S2"):
-            out = self.aligned(u, b, wear=stage == "S2_wear")
-            return None if out is None and epoch >= 0 else (b["times"].sum() * 0 if out is None else out)
+            out = self.aligned(u, b, stage)
+            keep = self.masked(b, rng, self.extra.force)[0]  # the first stage's tasks go on, so its features survive
+            if self.mild:
+                keep = keep + self.relit(u, b, rng, self.extra.photo)
+            return (0.0 if out is None else out) + 0.2 * keep
         summary, times = self.summary(e, b)
         with torch.no_grad():
             target = self.summary(self.teacher.module.evidence, b)[0]
         ahead = self.extra(summary, target)[0]
         aligned = self.aligned(u, b)
         gap = 0.1 * fit.assets.life_s
-        return ahead + 0.1 * self.extra.ordering(summary, times, gap) + (0.0 if aligned is None else 0.2 * aligned)
+        order = 0.0 if stage == "S3_unordered" else 0.1 * self.extra.ordering(summary, times, gap)
+        return ahead + order + (0.0 if aligned is None else 0.2 * aligned)
 
-    def masked(self, b, rng):
+    def masked(self, b, rng, head=None):
         x = flat(b, (b["mask"]["F"][0].any(-1).any(-1)).nonzero().flatten())
         valid = x["mask"]["F"] & x["axes"][..., None]
-        return self.extra(self.evidence, pool, x, hide(valid.cpu(), rng).to(valid.device))
+        return (head or self.extra)(self.evidence, pool, x, hide(valid.cpu(), rng).to(valid.device))
 
-    def relit(self, u, b, rng):
+    def relit(self, u, b, rng, head=None):
         rows = [(j, self.mild[p.event]) for j, p in enumerate(self.fit.replay(u, NATURAL)) if p.event in self.mild]
         x = flat(b, torch.tensor([j for j, _ in rows], device=b["times"].device))
         views = []
         pick = torch.stack([torch.randperm(4, generator=rng)[:2] for _ in rows])
         for side in range(2):
             tokens = torch.stack([torch.as_tensor(v[int(pick[i, side])]) for i, (_, v) in enumerate(rows)]).to(b["times"].device)
-            views.append(self.extra(encode(self.evidence, {**x, "x": {**x["x"], "I": tokens}}, "I")["I"][0]))
+            views.append((head or self.extra)(encode(self.evidence, {**x, "x": {**x["x"], "I": tokens}}, "I")["I"][0]))
         return vicreg.loss(*views)
 
     def passes(self, b):
@@ -153,8 +158,8 @@ class Pretrain:
         z = encode(evidence, x, kind)[kind][0]
         return evidence.parts.shared["FIT".index(kind)](z), z
 
-    def aligned(self, u, b, wear=False):
-        pairs = self.passes(b)
+    def aligned(self, u, b, stage="S2"):
+        pairs, wear = self.passes(b), stage == "S2_wear"
         trace = self.fit.replay(u, NATURAL)
         if wear:
             pairs = [p for p in pairs if trace[p[0]].event in self.fit.labels.wear]
@@ -164,8 +169,8 @@ class Pretrain:
             self.evidence, b, [p[1] for p in pairs], "I")
         times = b["times"][0, [p[0] for p in pairs]]
         position = torch.tensor([self.fit.labels.wear[trace[p[0]].event] for p in pairs], device=times.device) if wear else times
-        width = WEAR_WIDTH if wear else 3 * float(times.diff()[times.diff() > 0].median())
-        tau = contrastive.temperature(self.extra.raw if isinstance(self.extra, Raw) else torch.zeros((), device=times.device))
+        width = WEAR_WIDTH if wear else None if stage == "S2_same" else 3 * float(times.diff()[times.diff() > 0].median())
+        tau = contrastive.temperature(self.extra.raw if isinstance(self.extra, Aligner) else torch.zeros((), device=times.device))
         value = contrastive.loss(f, i, position, tau, width)[0]
         if self.evidence.parts.private is not None:
             s = torch.stack((f, i, torch.zeros_like(f)), 1)[None]
@@ -196,7 +201,7 @@ class Pretrain:
             if stage == "S1a":
                 a, zero = self.masked(b, torch.Generator().manual_seed(1))
                 rows.append(dict(loss=float(a), training_mean=float(zero)))
-            elif stage == "S3":
+            elif stage.startswith("S3"):
                 s, _ = self.summary(self.evidence, b)
                 a, still = self.extra(s, self.summary(self.teacher.module.evidence, b)[0])
                 rows.append(dict(loss=float(a), persistence=float(still), effective_rank=vicreg.effective_rank(s)))
@@ -210,11 +215,12 @@ class Pretrain:
         return rows
 
 
-class Raw(nn.Module):
-    """The only temporary parameter of S2: the temperature."""
+class Aligner(nn.Module):
+    """Temporary parts of S2: the temperature and the heads of the first stage's tasks."""
 
     def __init__(self):
         super().__init__()
+        self.force, self.photo = MaskedForce(), nn.Linear(64, 32)
         self.raw = nn.Parameter(torch.zeros(()))
 
 

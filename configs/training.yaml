@@ -1,0 +1,18 @@
+# Protocol shared by every arm. Optimizer, learning rates, ceilings and patience are WP09's own and are read from
+# vendor/hmm_model/configs/wp09.json; only what MDRUL adds is written here.
+dataset: nonastreda
+cohort: wear110                 # 110 um flank wear, 10 leave-one-tool-out folds (PLAN.md section 2)
+endpoint: first_passage_power_flank_wear_110um_v1
+seeds: [0]
+finalist_seeds: [0, 1, 2]       # declared before any result; never chosen by score
+rotations: {screen: 4, final: 9}
+primary: physical/natural       # view of the primary score, mean forecast, equal-tool MAE
+near_end_s: 600
+horizon_s: 300
+screens:                        # guide 12.3, locked before the first comparison
+  accuracy_gain: 0.03
+  robustness_gain: 0.05
+  robustness_margin_s: 10       # used instead where the parent degrades by less than this
+  flag_natural: 0.02
+  flag_near_end: 0.05
+bootstrap: {resamples: 2000, seed: 0}

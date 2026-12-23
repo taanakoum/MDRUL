@@ -24,8 +24,7 @@ class Arm:
     text: str = "log"            # log, words, force, none, shuffled
     condition_dropout: float = 0.0  # WP09's A1c, for datasets with real operating settings
     endpoint: str = "released"   # released, inspection
-    pretrain: tuple = ()         # S1a, S1b, S2, S3; needs the owner's approval
-    seed_offset: int = 0
+    pretrain: tuple = ()         # stages of training/pretrain.py; needs the owner's approval
 
     def __post_init__(self):
         unknown = set(self.weights) - set(WEIGHTS)
@@ -38,6 +37,12 @@ class Arm:
         return self.weights.get(name, WEIGHTS[name])
 
 
+def waves(path=None):
+    """{name: wave, approval} of every registered arm."""
+    raw = yaml.safe_load((path or ROOT / "configs/experiments.yaml").read_text(encoding="utf8"))["arms"]
+    return {n: dict(wave=r["wave"], approval=r.get("approval", False)) for n, r in raw.items()}
+
+
 def load(path=None):
     """{name: Arm}. A child inherits everything from its parent and overrides what it lists."""
     raw = yaml.safe_load((path or ROOT / "configs/experiments.yaml").read_text(encoding="utf8"))["arms"]
@@ -46,7 +51,7 @@ def load(path=None):
     def build(name):
         if name in done:
             return done[name]
-        r = dict(raw[name])
+        r = {k: v for k, v in raw[name].items() if k not in ("wave", "approval")}
         parent = r.pop("parent")
         base = build(parent) if parent in raw else Arm(name, parent, "")
         arch = {**vars(base.architecture), **r.pop("architecture", {})}

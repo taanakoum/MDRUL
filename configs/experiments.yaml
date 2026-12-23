@@ -1,0 +1,78 @@
+# Registered ladder (guide 12.1). Every arm names one parent and one change; what is not listed is inherited.
+# wave: order of the runs. A later wave starts only after the earlier one is read and recorded.
+# approval: the owner must agree before this arm is run.
+arms:
+  # ---- M0: the original controls. Constant, elapsed life, age-only and ridge controls need no fit.
+  wp09_A0: {parent: wp09, change: "WP09 F0, same labels, text and folds as every other arm", wave: 1, architecture: {fusion: F0}}
+  wp09_A1: {parent: wp09_A0, change: "F1 interaction between independent fresh sources", wave: 1, architecture: {fusion: F1}}
+  wp09_A1r: {parent: wp09_A1, change: "embeddings relative to the tool's first four passes", wave: 4, architecture: {reference: true}}
+  wp09_A2: {parent: wp09_A1, change: "three operating regimes in the state model", wave: 4, architecture: {regimes: 3}}
+
+  # ---- text and source controls on the original model
+  t_none: {parent: wp09_A1, change: "no text", wave: 1, text: none}
+  t_force: {parent: wp09_A1, change: "original force-only sentence instead of the log", wave: 4, text: force}
+  t_words: {parent: wp09_A1, change: "graded words instead of numbers in the log", wave: 4, text: words}
+  t_shuffled: {parent: wp09_A1, change: "log of another training tool", wave: 4, text: shuffled}
+  m1_chips: {parent: t_none, change: "chip-photo statistics as numbers instead of text", wave: 4, architecture: {chips: true}}
+
+  # ---- M1: protected physical bypass
+  m1_zero: {parent: wp09_A1, change: "bypass of the same width that receives zeros", wave: 1, architecture: {bypass: zero}}
+  m1_physical: {parent: wp09_A1, change: "absolute force descriptors reach the readouts directly", wave: 1, architecture: {bypass: absolute}}
+  m1_relative: {parent: m1_physical, change: "adds joint descriptors relative to the early reference", wave: 2, architecture: {bypass: relative}}
+
+  # ---- M2: wear
+  m2_wear: {parent: m1_physical, change: "wear head trained with weight 0.5", wave: 2, architecture: {wear: level}, weights: {wear: 0.5}}
+  m2_increment: {parent: m2_wear, change: "also predicts wear growth since four passes earlier", wave: 2, architecture: {wear: increment}}
+
+  # ---- M3: age-only baseline inside the model. The scalar blend is computed for every arm without a fit.
+  m3_location: {parent: m1_physical, change: "experts predict the change from the age-only forecast", wave: 2, architecture: {location: baseline}}
+
+  # ---- M4: earlier inspections
+  m4_zero: {parent: m1_physical, change: "history block of the same width that receives zeros", wave: 2, architecture: {interaction: zero}}
+  m4_latest: {parent: m1_physical, change: "newest delivered photo and its age", wave: 2, architecture: {interaction: latest}}
+  m4_attention: {parent: m1_physical, change: "causal attention over delivered photos", wave: 2, architecture: {interaction: attention}}
+
+  # ---- M5: robustness, starting from the arm that uses history
+  m5_damage: {parent: m4_attention, change: "damaged recordings and photos in training (50/30/20 mix)", wave: 3, damaged: true}
+  m5_quality: {parent: m5_damage, change: "source-aware reliability with an absolute trust output", wave: 3, architecture: {reliability: source_aware}}
+  m5_rank: {parent: m5_quality, change: "damaged source must be trusted less than its clean version (0.1)", wave: 3, weights: {rank: 0.1}}
+  m5_confidence: {parent: m5_quality, change: "damage may not narrow the forecast (0.1)", wave: 3, weights: {confidence: 0.1}}
+
+  # ---- M6: shared and private features
+  m6_shared: {parent: m1_physical, change: "shared projection per source", wave: 3, architecture: {private: shared}}
+  m6_split: {parent: m6_shared, change: "adds private projections that reach the readouts", wave: 3, architecture: {private: split}}
+  m6_redundancy: {parent: m6_split, change: "penalty on overlap between shared and private parts (0.05)", wave: 3, weights: {redundancy: 0.05}}
+
+  # ---- M7 to M9: pretraining inside each role
+  m7_force: {parent: m6_split, change: "S1a masked force features", wave: 5, approval: true, pretrain: [S1a]}
+  m7_photo: {parent: m6_split, change: "S1b photo consistency", wave: 5, approval: true, pretrain: [S1b]}
+  m7_both: {parent: m6_split, change: "S1a then S1b", wave: 5, approval: true, pretrain: [S1a, S1b]}
+  m8_same: {parent: m6_split, change: "S2 force-photo alignment, same pass only", wave: 5, approval: true, pretrain: [S2_same]}
+  m8_soft: {parent: m6_split, change: "S2 alignment with passes close in time", wave: 5, approval: true, pretrain: [S2]}
+  m8_wear: {parent: m6_split, change: "S2 alignment with passes close in measured wear", wave: 5, approval: true, pretrain: [S2_wear]}
+  m9_next: {parent: m6_split, change: "S3 next-pass prediction with ordering", wave: 5, approval: true, pretrain: [S3]}
+  m9_unordered: {parent: m6_split, change: "S3 next-pass prediction without ordering", wave: 5, approval: true, pretrain: [S3_unordered]}
+
+  # ---- M10: observation of the state model
+  m10_16: {parent: m6_split, change: "supervised 16-wide observation instead of PCA-16", wave: 4, architecture: {observation: supervised, width: 16}}
+  m10_32: {parent: m10_16, change: "32-wide supervised observation", wave: 4, architecture: {width: 32}}
+
+  # ---- M11: tuning, state readout and expert controls
+  m11_frozen: {parent: m1_physical, change: "no joint stage", wave: 4, stages: [fusion, hmm, expert]}
+  m11_tune: {parent: m1_physical, change: "S7b: the joint stage also trains adapters and fusion", wave: 4, stages: [fusion, hmm, expert, tune]}
+  m11_rate: {parent: m1_physical, change: "state model at 1e-4 in the joint stage (guide 10.1)", wave: 4, joint_hmm_rate: 0.0001}
+  m11_classes: {parent: m1_physical, change: "sharp or used from the state posterior (0.1)", wave: 4, architecture: {classes: true}, weights: {classes: 0.1}}
+  m11_single: {parent: m1_physical, change: "one expert instead of four", wave: 4, architecture: {experts: single}}
+  m11_features: {parent: m1_physical, change: "expert weights from features instead of the state posterior", wave: 4, architecture: {experts: features}}
+  m11_compact: {parent: m1_physical, change: "compact expert readout (guide 8.1)", wave: 4, architecture: {readout: compact}}
+
+  # ---- M12 and M13: trajectories and late life. Filters and calibration are computed for every arm without a fit.
+  m12_clock: {parent: m1_physical, change: "forecast should fall as time passes (0.02)", wave: 4, weights: {clock: 0.02}}
+  m12_rising: {parent: m1_physical, change: "penalty on rising forecasts (0.02)", wave: 4, weights: {rising: 0.02}}
+  m13_risk: {parent: m1_physical, change: "score of the 300 s risk (0.1)", wave: 4, weights: {risk: 0.1}}
+  m13_optimism: {parent: m1_physical, change: "extra cost of late-life overestimates (0.05)", wave: 4, weights: {optimism: 0.05}}
+
+  # ---- endpoint sensitivity
+  e_inspection: {parent: m1_physical, change: "110 um known only to lie between two wear readings", wave: 4, endpoint: inspection}
+# After wave 4 the arms that pass their screen are combined into one candidate, and each part is removed once from it.
+# Candidate and removals are added here, with a decision entry, before their fits start.

@@ -279,6 +279,13 @@ def events(tool_events, force_name="force-clean", image_name="image-clean", text
     return out
 
 
+def mild(c):
+    """{photo event: its lightly relit versions}, for the visual consistency stage."""
+    rows = [load(f"image-mild-{i}") for i in range(corruption.MILD)]
+    return {e.key: [r[e.key.rsplit("/", 1)[0]]["tokens"] for r in rows] for v in c.events.values() for e in v
+            if any(r.kind == "I" and not r.key.startswith("chip:") for r in e.raw)}
+
+
 def series(tool, tool_events):
     from wp02.data import Series, contexts
 
