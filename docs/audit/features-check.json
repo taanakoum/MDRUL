@@ -1,0 +1,12 @@
+{
+ "passes": 234,
+ "largest_difference": {
+  "force tokens": 0.0,
+  "force mask": 0.0,
+  "force quality": 0.0,
+  "photo quality": 0.0,
+  "photo tokens": 0.0,
+  "descriptors": 0.0,
+  "joint descriptors": 0.0
+ }
+}
