@@ -48,3 +48,4 @@ Commit `07de0dc` is the pin. Later entries come from `d82e40c` (branch `labels/n
 | 2026-12-23 | Ridge with force only, elapsed use only and both, inner roles (`docs/audit/exposure-check.json`) | Nonastreda, all 10 | Hypothesis H1 of D-020 |
 | 2026-12-23 | Setup checks of the pretraining stages: linear read-out of measured wear from the features, outer fold 0, inner0. No RUL label was read | Nonastreda T1 to T8 | Starting point of the S3 predictor chosen from its loss, not from wear (D-022) |
 | 2026-12-24 | Wave 2: **inner** scores of nine arms and six controls, raw and filtered, and per tool | Nonastreda, all 10 | D-025 |
+| 2026-12-24 | Wave 3: **inner** scores of eight new arms beside five earlier ones and six controls, raw and filtered, per tool and with missing sources | Nonastreda, all 10 | D-026 |

@@ -1,6 +1,7 @@
 """Result tables. Inner results at any time; outer scores only for a comparison that was frozen and committed first.
 
   python -B -m evaluation.report screen --arms wp09_A1 m1_zero m1_physical     inner out-of-fold comparison
+  python -B -m evaluation.report pairs --arms m4_repaired:m4_zero --name wave3-pairs    any two arms, for example a zero-input control
   python -B -m evaluation.report freeze --arms ... --rotations 9 --seeds 0 1 2  lists arms, hashes and rules; commit it
   python -B -m evaluation.report final                                          joins the labels of the test tools, once
 
@@ -175,6 +176,30 @@ def screen(names, seeds=(0,), rotations=4, folds=tuple(range(10))):
     return out
 
 
+def pairs(names, seeds=(0,), rotations=4, folds=tuple(range(10))):
+    """Any two arms, tool by tool, raw and after the same filter. Beside them: how far the common parent moves between seeds."""
+    s = refit.settings()["noise"]["arm"], [*refit.settings()["seeds"], *refit.settings()["noise"]["seeds"]]
+    couples = [tuple(n.split(":")) for n in names]
+    done = {n: collect(read_inner(n, seeds, rotations, folds)) for n in sorted({n for c in couples for n in c})}
+    noise = {i: collect(read_inner(s[0], (i,), rotations, folds)) for i in s[1]}
+
+    def both(a, b):
+        return {k: metrics.paired(a[k], b[k]) for k in ("raw", "filter_existing_m3")}
+    seed = [both(noise[b], noise[a]) for i, a in enumerate(s[1]) for b in s[1][i + 1:]]
+    return dict(kind="inner out-of-fold, exploratory", rotations=rotations, seeds=list(seeds), folds=list(folds),
+                seed_noise={k: max(abs(v[k]["relative"]) for v in seed) for k in ("raw", "filter_existing_m3")},
+                pairs={f"{a}:{b}": both(done[a], done[b]) for a, b in couples})
+
+
+def pairs_text(result):
+    def cell(d):
+        return f"{d['mean_s']:+.0f} s ({d['relative']:+.1%}) [{d['ci95_s'][0]:.0f}, {d['ci95_s'][1]:.0f}], {d['improved']}/{d['tools']}"
+    n = result["seed_noise"]
+    return "\n".join(["| First arm minus second | Raw | Same filter |", "|---|---|---|",
+                      *(f"| `{k.replace(':', '` - `')}` | {cell(v['raw'])} | {cell(v['filter_existing_m3'])} |" for k, v in result["pairs"].items()),
+                      f"\nLargest change of the common parent between seeds: {n['raw']:.1%} raw, {n['filter_existing_m3']:.1%} filtered."])
+
+
 def text(result):
     """The main table in Markdown."""
     rows = ["| Arm | MAE s | Filtered s | Worst tool | Bias slope | Coverage 90% (width s) | NLL | Outage rise s | vs parent | vs elapsed |",
@@ -274,18 +299,19 @@ def final():
 
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("action", choices=("screen", "freeze", "final"))
+    a.add_argument("action", choices=("screen", "pairs", "freeze", "final"))
     a.add_argument("--arms", nargs="+", default=[])
     a.add_argument("--rotations", type=int, default=4)
     a.add_argument("--seeds", type=int, nargs="+", default=[0])
     a.add_argument("--folds", type=int, nargs="+", default=list(range(10)))
     a.add_argument("--name", default="screen")
     x = a.parse_args()
-    if x.action == "screen":
-        out = screen(x.arms, x.seeds, x.rotations, tuple(x.folds))
+    if x.action in ("screen", "pairs"):
+        make, show = (screen, text) if x.action == "screen" else (pairs, pairs_text)
+        out = make(x.arms, x.seeds, x.rotations, tuple(x.folds))
         refit.write(ROOT / f"docs/results/{x.name}.json", out)
-        (ROOT / f"docs/results/{x.name}.md").write_text(text(out) + "\n", encoding="utf8", newline="\n")
-        print(text(out))
+        (ROOT / f"docs/results/{x.name}.md").write_text(show(out) + "\n", encoding="utf8", newline="\n")
+        print(show(out))
     elif x.action == "freeze":
         print(len(freeze(x.arms, x.seeds, x.rotations, tuple(x.folds))["fits"]), "refits frozen; commit docs/release/frozen.json")
     else:

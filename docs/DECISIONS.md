@@ -279,3 +279,43 @@ arm has 682 and 574 s. No MDRUL module has shown value yet (rule: beating the ne
   screen. A gain on undamaged data is not expected.
 - `m6_shared`, `m6_split`, `m6_redundancy`: no gain is predicted. They are needed as parents of the pretraining arms.
 - If no arm of wave 3 passes, that is reported as it is, and wave 4 goes on with `m11_compact` first.
+
+## D-026, 2026-12-24: reading of wave 3, and the rule for the damage test
+
+**Reading** (inner, 10 folds, seed 0, 320 fits, none failed; `docs/results/wave3.md`, `docs/results/wave3-pairs.md`; recomputed
+independently, largest difference 5e-16). Largest change of the common parent between seeds: 6.7% raw, 11.9% after the filter.
+Nothing is promoted.
+
+| Question | Comparison | Raw | Same filter | Reading |
+|---|---|---|---|---|
+| Does attention over history help? | `m4_repaired` - `m4_zero` | -32 s (-4.5%) [-67, 3], 8 of 10 | -63 s (-10.9%) [-117, -7], 7 of 10 | Best neural arm so far, but inside the seed noise both ways |
+| Does training on damage help? | `m5_damage` - `m4_repaired` | +16 s (+2.4%) | +20 s (+3.9%) | No |
+| Does source-aware trust help? | `m5_quality` - `m5_damage` | +10 s (+1.5%) | +36 s (+6.8%) | No |
+| Do the ranking and width penalties help? | `m5_rank`, `m5_confidence` - `m5_quality` | +25 s, +12 s | +28 s, +5 s | No |
+| Do shared and private features help? | `m6_split` - `m1_physical` | +25 s (+3.4%) | -39 s (-6.7%) | No |
+| Does the overlap penalty help? | `m6_redundancy` - `m6_split` | +14 s (+1.9%) | +17 s (+3.0%) | No |
+
+**Attention.** The stopping rule of D-021 asked for a gain over `m4_zero` larger than the seed noise. It was not reached (4.5% against
+6.7% raw, 10.9% against 11.9% filtered). So attention over history has no shown value on this cohort, is not tuned further, and does not
+enter the combined candidate. This is "not shown", not "shown to be useless": eight of ten tools improve. Repeating both arms with
+seeds 1 and 2 (160 fits) could settle it. The rule did not foresee a repeat, so that is the owner's decision, not mine.
+
+**Robustness.** The error rises by 128 s without a source in `m4_repaired`, 135 in `m5_damage`, 141 in `m5_quality`, 129 in `m5_rank`,
+139 in `m5_confidence`. `m5_rank` meets the 5% screen against `m5_quality`, but only returns to the level of `m4_repaired`, and is flagged twice
+(natural error +3.6%, late-life overestimates +12%). With sources missing no arm is better than `m4_repaired` (743 and 806 s) or
+`m4_latest` (718 and 762 s).
+
+**Shared and private features.** `m6_split` meets the 5% outage screen against `m6_shared` (86 against 96 s) with two flags (natural error
++4.8%, late-life overestimates +6.6%). It stays the registered parent of the pretraining arms. Because it is 3.4% worse than
+`m1_physical` raw, a pretraining arm must also beat `m1_physical` before it counts as a gain.
+
+**The main gap is unchanged.** Ridge on elapsed use and force descriptors: 551 s raw, 462 s filtered. Best neural arm: 667 and 512 s.
+
+**Damage test, rule written before any of its results was read.** The outage screen covers missing sources. The M5 arms were also
+trained on damaged ones, and guide 12.1 asks whether error falls under both. `evaluation.stress` applies 11 kinds of damage at two
+levels from pass 5 on, two kinds of which are never used in training, to the saved models of `m4_zero`, `m4_repaired` and the four M5 arms.
+
+- It cannot promote an arm: the registered outage screen has already decided that.
+- Expected: `m5_damage` loses less than `m4_repaired` under familiar damage. Not predicted for unfamiliar damage.
+- Expected: trust in force readings falls under damage in `m5_quality`, and further in `m5_rank`. If it does not fall, the reliability
+  module does not do what it was built for, and that is reported as the reason why M5 shows no value.

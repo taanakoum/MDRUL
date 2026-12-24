@@ -36,7 +36,7 @@ python -B scripts/run_tests.py --jobs 3       # same tests as `unittest discover
 | The same plans on this computer, only while cores are free | `python -B scripts/run_local.py wave1 --workers 3` |
 | Inner comparison | `python -B -m evaluation.report screen --arms wp09_A1 m1_zero m1_physical` |
 | Final comparison | `evaluation.report freeze`, commit, `evaluation.report final` |
-| Damage curves from a saved fit | `python -B -m evaluation.stress ARM FOLD ROLE` |
+| Damage curves from a saved fit | `python -B -m evaluation.stress run ARM`, then `table ARM` |
 
 Arms are in [configs/experiments.yaml](configs/experiments.yaml), the shared protocol in [configs/training.yaml](configs/training.yaml).
 Cluster: [docs/RUCHE.md](docs/RUCHE.md). Problems and their solutions: [docs/PROBLEMS.md](docs/PROBLEMS.md).

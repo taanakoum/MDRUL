@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 import data.source  # noqa: E402,F401
 import numpy as np  # noqa: E402
 
-from evaluation import metrics, recompute, report  # noqa: E402
+from evaluation import metrics, recompute, report, stress  # noqa: E402
 from evaluation.metrics import Mixture  # noqa: E402
 from tests.test_training import cohort  # noqa: E402
 from training import refit  # noqa: E402
@@ -30,7 +30,7 @@ def record(series, true, factor, truth=True):
     m = Mixture(w, mu, sd)
     p = dict(events=ids, tau_s=series.tau.tolist(), mean=(factor * y).tolist(), passage=(factor * y).tolist(),
              lo=m.quantile(0.05).tolist(), q10=m.quantile(0.1).tolist(), median=m.quantile(0.5).tolist(), hi=m.quantile(0.95).tolist(),
-             gamma=w.tolist(), mu=mu.tolist(), sd=sd.tolist())
+             gamma=w.tolist(), mu=mu.tolist(), sd=sd.tolist(), trust=[[0.8, 0.0, 0.8]] * len(y), realized=["FT"] * len(y))
     return {**p, "y": y.tolist()} if truth else p
 
 
@@ -111,6 +111,48 @@ class Tables(unittest.TestCase):
             self.assertIs(out["arms"]["m1_physical"]["gain_above_seed_noise"], above)
             self.assertTrue(out["arms"]["m1_physical"]["accuracy_screen"]["passes"])  # the registered gate is untouched
             json.dumps(out)
+
+    def test_any_two_arms_are_compared_beside_the_seed_noise(self):
+        arm, *extra = refit.settings()["noise"]["arm"], *refit.settings()["noise"]["seeds"]
+        for seed, f in zip(extra, (1.18, 1.22)):
+            for role in refit.inner_roles(self.n):
+                r = json.loads(refit.location(arm, 0, 0, role, self.n).read_bytes())
+                r["config_sha256"] = refit.config_sha256(load()[arm], seed, self.n)
+                r["predictions"] = {u: {v: record(self.c.series[u], self.lab.eligible, f) for v in VIEWS} for u in r["predictions"]}
+                path = refit.location(arm, 0, seed, role, self.n)
+                refit.write(path, r)
+                self.addCleanup(path.unlink, missing_ok=True)
+        out = report.pairs(["m1_physical:wp09_A1", "wp09_A1:m1_physical"], rotations=self.n, folds=(0,))
+        a, b = out["pairs"].values()
+        self.assertAlmostEqual(a["raw"]["relative"], -0.5, places=6)
+        self.assertAlmostEqual(b["raw"]["relative"], 1.0, places=6)
+        self.assertEqual((a["raw"]["improved"], b["raw"]["improved"]), (a["raw"]["tools"], 0))
+        self.assertAlmostEqual(out["seed_noise"]["raw"], 0.04 / 0.18, places=6)
+        self.assertIn("`m1_physical` - `wp09_A1`", report.pairs_text(json.loads(json.dumps(out))))
+
+    def test_the_damage_table_gives_known_rises_and_keeps_unfamiliar_damage_apart(self):
+        factor = {"force/noise": 1.3, "force/drift": 1.5, "image/blur": 1.1}
+        for role in refit.inner_roles(self.n):
+            path = refit.location("m1_physical", 0, 0, role, self.n)
+            r = json.loads(path.read_bytes())
+            hurt = {f"{k}/{lv}": {u: {**record(self.c.series[u], self.lab.eligible, f), "trust": [[0.8 if i < 4 else 0.5, 0.0, 0.8]
+                                      for i in range(len(self.c.series[u].ids))]} for u in r["predictions"]}
+                    for k, f in factor.items() for lv in ("moderate", "severe")}
+            target = path.with_name(f"stress-{role}.json")
+            refit.write(target, dict(config_sha256=r["config_sha256"], predictions=hurt))
+            self.addCleanup(target.unlink, missing_ok=True)
+        out = stress.table(["m1_physical"], rotations=self.n, folds=(0,))
+        g = out["m1_physical"]["groups"]
+        tools = [u for v in self.c.fold["inner"] for u in v["validation"]]
+        true = np.mean([np.mean([self.lab.eligible[str(e)] for e in self.c.series[u].ids]) for u in tools])
+        for k, rise in (("force/severe", 0.2), ("unfamiliar/severe", 0.4), ("image/severe", 0.0)):
+            self.assertAlmostEqual(g[k]["rise_s"], rise * true, places=6)
+        self.assertAlmostEqual(g["force/severe"]["trust_change"], -0.3)
+        self.assertIsNone(g["image/severe"]["trust_change"])
+        self.assertIn("m1_physical", stress.text(json.loads(json.dumps(out))))
+        refit.write(target, dict(config_sha256="another", predictions=hurt))
+        with self.assertRaisesRegex(RuntimeError, "another configuration"):
+            stress.table(["m1_physical"], rotations=self.n, folds=(0,))
 
     def test_registered_limits_are_the_ones_applied(self):
         self.assertEqual(refit.settings()["screens"], metrics.LIMITS)

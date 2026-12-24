@@ -108,5 +108,22 @@ class LocalRunner(unittest.TestCase):
         self.assertEqual((codes, max(most), len(done)), ([0] * 5, 1, 5))
 
 
+class Commands(unittest.TestCase):
+    def test_every_command_starts(self):
+        """A command that no test starts can be broken unseen: evaluation.stress could not import WP09 (P25)."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        files = [p for d in ("data", "evaluation", "models", "scripts", "training") for p in sorted((ROOT / d).glob("*.py"))]
+        files = [p for p in files if "__main__" in (t := p.read_text(encoding="utf8")) and "ArgumentParser" in t]
+        self.assertGreater(len(files), 8)
+
+        def start(p):
+            how = [str(p)] if p.parent.name == "scripts" else ["-m", f"{p.parent.name}.{p.stem}"]
+            r = subprocess.run([sys.executable, "-B", "-W", "ignore", *how, "--help"], cwd=ROOT, capture_output=True, text=True)
+            return None if r.returncode == 0 else f"{p.name}: {r.stderr.strip().splitlines()[-1]}"
+        with ThreadPoolExecutor(3) as pool:
+            self.assertEqual([x for x in pool.map(start, files) if x], [])
+
+
 if __name__ == "__main__":
     unittest.main()
