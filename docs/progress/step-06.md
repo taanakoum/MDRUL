@@ -27,6 +27,23 @@ Ten folds, inner0, two seen tools and the unseen one each (`docs/audit/attention
 
 It has data to work with and it acts, but it averages. The cause and the repair are in D-021; `m4_repaired` tests it in wave 3.
 
+## The repaired attention (wave 3)
+
+Same measurement on `m4_repaired`, 10 folds, inner0 (`docs/audit/attention-m4_repaired.json`). Scores are read with the whole wave.
+
+| | `m4_attention` | `m4_repaired` |
+|---|---|---|
+| Likeness of the four queries, photos on time | 0.999 | 0.363 |
+| Spread of the weights | 0.99 | 0.92 |
+| Weight on earlier readings | 71% | 69% |
+| Share of the result that is current evidence | 90% | 90% |
+| Change of the forecast without history | 97 of 1,645 s | 69 of 1,657 s |
+
+- **The repair works as code:** the queries now differ, as predicted in D-021.
+- **The 90% is the guide's starting value** (bias +2.2, weights near zero). In all 80 fits of both arms it ends between 0.900 and 0.901,
+  because a fit has too few updates to move it. The attention can therefore correct the evidence only slightly. `m4_latest` has no such
+  limit and shows no gain over `m4_zero` either, so this alone does not explain the missing value. Not tuned further (D-021).
+
 ## Pretraining stages
 
 Setup checked and corrected (D-022, D-024). Runs wait for the owner's approval (wave 5).
