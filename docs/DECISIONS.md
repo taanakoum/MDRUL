@@ -242,3 +242,40 @@ from the photo, which guide 5 calls a failure if it repeats over roles.
 
 These are one role and one start. They show that the stages do what they are meant to do, not that they help RUL. Whether they do is
 the question of wave 5, which still needs the owner's approval.
+
+## D-025, 2026-12-24: reading of wave 2, and what is expected of wave 3
+
+**Reading** (inner, 10 folds, seed 0, `docs/results/wave2.md`; recomputed independently, largest difference 4e-16). Nothing is promoted.
+
+| Question | Comparison | Mean over tools | Reading |
+|---|---|---|---|
+| Does the newest photo help? | `m4_latest` - `m4_zero` | -17 s (-2.4%) [-41, 9], better on 6 of 10 | Not shown |
+| Does attention over history help? | `m4_attention` - `m4_zero` | +16 s (+2.3%) [-30, 64], better on 4 of 10 | Not shown |
+| Does attention beat the newest photo? | `m4_attention` - `m4_latest` | +32 s (+4.7%) [-19, 84], better on 3 of 10 | Not shown |
+| H1: is elapsed use missing at the readout? | `m3_location` - `m1_physical` | +70 s (+9.6%) [-108, 266], better on 6 of 10 | First test failed |
+| Do wear targets help? | `m2_wear`, `m2_increment` - `m1_physical` | -7 s, -17 s | Inside the noise |
+| Do relative descriptors help? | `m1_relative` - `m1_physical` | -18 s | Inside the noise |
+
+`m4_latest` meets the 3% gate against its registered parent, but so does `m4_zero`, which receives zeros. A gate against the parent
+alone would have promoted noise. **From now on an arm that adds a block is promoted only if it also beats the control that gives
+the same block zeros, where such a control exists.** This makes the rule stricter, never looser.
+
+**H1.** `m3_location` is better on six tools (T2 356 against 659 s) and much worse on T3 (1,327 against 694 s) and T5 (1,495 against
+910 s), where the age-only forecast itself is far off. The model does not correct a poor starting point. The second and last test
+of H1 stays `m11_compact` in wave 4, as registered in D-020.
+
+**Attention.** In the trained `m4_attention` (10 folds, inner0, `docs/audit/attention-m4_attention.json`) the four queries are 0.999 alike and
+the weights are spread almost evenly (99% of the largest possible entropy). It acts on 72% of forecasts, gives 71% of its weight to
+earlier readings, but 90% of its result is the current evidence; without history the forecast moves by 97 of 1,645 s. It is close to
+a plain average, as D-021 predicted from the code.
+
+**The main gap is unchanged.** Ridge on elapsed use and absolute force descriptors has 551 s raw and 462 s filtered; the best neural
+arm has 682 and 574 s. No MDRUL module has shown value yet (rule: beating the neural parent alone is not enough).
+
+**Expected of wave 3, written before its first fit:**
+
+- `m4_repaired`: queries clearly less alike than 0.999. No accuracy gain is predicted. The stopping rule of D-021 holds.
+- `m5_*`: these target forecasts with missing or damaged sources, where every arm loses about 100 s. They are judged by the robustness
+  screen. A gain on undamaged data is not expected.
+- `m6_shared`, `m6_split`, `m6_redundancy`: no gain is predicted. They are needed as parents of the pretraining arms.
+- If no arm of wave 3 passes, that is reported as it is, and wave 4 goes on with `m11_compact` first.

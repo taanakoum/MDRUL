@@ -1,7 +1,8 @@
 # MDRUL build plan
 
-**Status (2026-12-23):** steps 1 and 2 are done: the wrapper reproduces WP09 exactly on real data (`docs/progress/step-02.md`).
-Code and tests for steps 3 to 11 and for wear adaptation (step 12) are written; no MDRUL arm has been trained on real data yet.
+**Status (2026-12-24):** steps 1 and 2 are done: the wrapper reproduces WP09 exactly on real data (`docs/progress/step-02.md`).
+Code and tests for steps 3 to 11 and for wear adaptation (step 12) are written. Waves 1 and 2 (steps 5 and 6, 560 fits) are read:
+no MDRUL module has shown value yet, and ridge on elapsed use and force descriptors leads every neural arm (D-020, D-025).
 
 **Question:** does source-aware use of new evidence and earlier inspections improve remaining-life and wear prediction on
 a tool the model has never seen, beyond simple exposure and descriptor controls?

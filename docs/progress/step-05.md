@@ -1,4 +1,4 @@
-# Step 5: minimal model (open)
+# Step 5: minimal model (wave 2 read; H1 has one test left)
 
 Reference: guide 11.3 step 5 and "first executable milestone", `PLAN.md` step 5.
 
@@ -41,3 +41,19 @@ out-of-fold MAE in seconds, mean over 10 tools:
 - **Text:** without it the raw error is 7% higher, at the edge of the seed noise (6.7%), and lower after filtering. Undecided.
 - **Seed noise is 6.7%**, twice the 3% gate. Seed 0 happens to be the worst of the parent's three seeds.
 - **Next:** wave 2 tests whether missing elapsed use explains the gap to ridge (D-020, H1).
+
+## Wave 2: wear targets, relative descriptors and the age-only starting point
+
+280 fits, none failed. Full table: `docs/results/wave2.md`; reading: D-025. Inner MAE in seconds, mean over 10 tools:
+
+| | Raw | Same filter |
+|---|---|---|
+| Ridge, elapsed use and absolute descriptors | **551** | **462** |
+| `m1_relative` | 705 | 597 |
+| `m2_increment` | 705 | 587 |
+| `m2_wear` | 716 | 628 |
+| `m1_physical` (parent) | 723 | 584 |
+| `m3_location` | 792 | 836 |
+
+- **No arm passes.** Wear targets and relative descriptors change the error by less than the seed noise (6.7%).
+- **H1 failed its first test.** The age-only starting point helps six tools and ruins T3 and T5. `m11_compact` is the last test.

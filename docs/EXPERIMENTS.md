@@ -47,3 +47,20 @@ Each run has a twin made by the original code; all 10 pairs have identical weigh
 | wp09_A1 (repeat) | 2 | 40 | 25afddf4dbbe | 343,335 | | 669.0 s | noise measurement |
 
 Trials of 2 epochs per stage on fold 0, inner0, to test the path only: all 7 arms of wave 2, none failed.
+
+## Wave 2 (inner roles, 2026-12-23 to 2026-12-24)
+
+10 outer folds x 4 inner roles, seed 0, CPU, 2 threads, commits `5415e55`, `b8da86e`, `4250745` (the last two change the local runner
+only; the code hash is the same). Scores: `docs/results/wave2.json`. No refit was made, no test tool was forecast. None of 280 failed.
+
+| Arm (parent) | Seed | Fits | Config hash | Parameters | Median fit | Inner MAE, raw | Reading |
+|---|---|---|---|---|---|---|---|
+| m1_relative (m1_physical) | 0 | 40 | f6e185a5fabb | 351,703 | 126 s | 705.0 s | fails |
+| m2_wear (m1_physical) | 0 | 40 | 887d189418cf | 353,976 | 130 s | 715.6 s | fails |
+| m2_increment (m2_wear) | 0 | 40 | b8d4e00e56a7 | 354,009 | 250 s | 705.5 s | fails |
+| m3_location (m1_physical) | 0 | 40 | 492e72dd484f | 351,703 | 231 s | 792.4 s | fails, first test of H1 |
+| m4_zero (m1_physical) | 0 | 40 | dc59597e0bda | 366,551 | 235 s | 698.9 s | control; 3.3% better than its parent, inside the seed noise |
+| m4_latest (m1_physical) | 0 | 40 | fffd353366d3 | 366,551 | 185 s | 682.3 s | 3% gate met against the parent, not above the seed noise, not better than `m4_zero` |
+| m4_attention (m1_physical) | 0 | 40 | 50e3eecf9e35 | 372,185 | 186 s | 714.7 s | fails |
+
+Fit times are longer than in wave 1 because other programs shared the processor.
