@@ -1,6 +1,6 @@
-# Step 6: attention over earlier inspections (repaired arm runs in wave 3)
+# Step 6: attention over earlier inspections (finished)
 
-Reference: guide 6.2, 11.3 step 6, 15.2; `PLAN.md` step 6; D-019, D-021, D-025.
+Reference: guide 6.2, 11.3 step 6, 15.2; `PLAN.md` step 6; D-019, D-021, D-025, D-026.
 
 ## Wave 2: earlier inspections show no value yet
 
@@ -29,7 +29,7 @@ It has data to work with and it acts, but it averages. The cause and the repair 
 
 ## The repaired attention (wave 3)
 
-Same measurement on `m4_repaired`, 10 folds, inner0 (`docs/audit/attention-m4_repaired.json`). Scores are read with the whole wave.
+Same measurement on `m4_repaired`, 10 folds, inner0 (`docs/audit/attention-m4_repaired.json`).
 
 | | `m4_attention` | `m4_repaired` |
 |---|---|---|
@@ -44,10 +44,25 @@ Same measurement on `m4_repaired`, 10 folds, inner0 (`docs/audit/attention-m4_re
   because a fit has too few updates to move it. The attention can therefore correct the evidence only slightly. `m4_latest` has no such
   limit and shows no gain over `m4_zero` either, so this alone does not explain the missing value. Not tuned further (D-021).
 
+## Wave 3: is the repaired attention better than its control?
+
+Inner MAE, 10 tools, seed 0 (`docs/results/wave3-pairs.md`, commit `06b841f`; config `ab63177864eb` against `dc59597e0bda`).
+
+| `m4_repaired` minus | Raw | Same filter |
+|---|---|---|
+| `m4_zero` (same size, zeros) | -32 s (-4.5%) [-67, 3], better on 8 of 10 | -63 s (-10.9%) [-117, -7], 7 of 10 |
+| `m4_attention` (before the repair) | -48 s (-6.7%) [-98, -3], 7 of 10 | -91 s (-15.1%) [-188, -26], 8 of 10 |
+| `m4_latest` (newest photo only) | -15 s (-2.2%) [-58, 24], 4 of 10 | -64 s (-11.1%) [-125, -9], 7 of 10 |
+
+A change of seed alone moves the common parent by up to 6.7% raw and 11.9% filtered. The gain over `m4_zero` is smaller than that both
+ways, so by the rule fixed in D-021 attention over history has **no shown value** and does not enter the combined candidate. It is the
+best neural arm so far (667 s raw, 512 s filtered) and still behind ridge (551 and 462 s).
+
 ## Pretraining stages
 
 Setup checked and corrected (D-022, D-024). Runs wait for the owner's approval (wave 5).
 
 ## Open
 
-- `m4_repaired` against `m4_zero`: last test of attention over history on this cohort.
+- Repeating `m4_repaired` and `m4_zero` with seeds 1 and 2 (160 fits) would tell a small real gain from a lucky start. The stopping rule
+  did not foresee it, so it needs the owner's agreement.

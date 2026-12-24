@@ -319,3 +319,42 @@ levels from pass 5 on, two kinds of which are never used in training, to the sav
 - Expected: `m5_damage` loses less than `m4_repaired` under familiar damage. Not predicted for unfamiliar damage.
 - Expected: trust in force readings falls under damage in `m5_quality`, and further in `m5_rank`. If it does not fall, the reliability
   module does not do what it was built for, and that is reported as the reason why M5 shows no value.
+
+## D-027, 2026-12-24: the M5 arms ran with a scaling fault and are repeated; H1 is closed
+
+**Damage test** (`docs/results/wave3-damage.md`; 11 kinds of damage, two levels, from pass 5 on; saved models, inner roles). Rise of the error:
+
+| | Undamaged | Force, severe | Photos, severe | Unfamiliar kinds, severe | Trust in damaged force |
+|---|---|---|---|---|---|
+| `m4_repaired` | 667 s | +198 | +202 | +147 | +0.03 |
+| `m5_damage` | 683 s | +144 | +79 | +45 | +0.01 |
+| `m5_quality` | 693 s | +174 | +109 | +66 | **+0.23** |
+| `m5_rank` | 718 s | +90 | +139 | +88 | **+0.23** |
+| `m5_confidence` | 705 s | +117 | +116 | +48 | **+0.23** |
+
+The first expectation of D-026 held: training on damage lowers the loss under damage. The second failed: trust rises when force is damaged.
+
+**Failure record (guide 15.3).**
+- Cohort: Nonastreda wear110. Layer: scaling of the quality numbers. Parents: all four M5 arms.
+- Diagnostic: the quality numbers are shares between 0 and 1. In clean recordings the shares of missing samples and dead axes are always 0,
+  so their spread was WP05's floor of 0.0001. A dead axis entered as 6,667 standard deviations, a blurred photo as 900. All other
+  inputs stay below 27. The trust output stuck at 1 with no gradient, so neither training nor the ranking penalty could move it: the
+  trust change is the same in the three arms. The same numbers feed the state model, whose loss exceeded 1,000 in 25% to 27% of its epochs.
+- The fault is in this project: WP05's scale was made for clean recordings and I applied it to damaged ones. WP09 and every arm
+  without damage in training are unaffected on their own data. The damage test of `m4_zero` and `m4_repaired` is affected.
+- One change: a spread of at least 0.1 for quality numbers, so that no share lies more than 10 from its mean (`quality: share`). The value
+  was chosen for that bound, not from a score, and is not tuned.
+- First sign on one role: loss above 1,000 in 0% of the state-model epochs instead of 45%; no input above 27.
+- A test shows that the ranking penalty teaches distrust of a dead axis with the new scale and cannot with the old one. Every fit now
+  warns when an input lies more than 100 standard deviations out.
+
+**The M5 arms are kept as they ran** and repeated as `m5_scale` (parent `m4_repaired`, only the scale), `m5b_damage`, `m5b_quality`, `m5b_rank`,
+`m5b_confidence`: 200 fits. Written before the first of them:
+- Judged by the registered outage screen and flags, as before. The damage test stands beside it.
+- Expected: trust in damaged force falls in `m5b_rank`. If it does not, source-aware trust is reported as not working here and is not
+  changed again. A gain on undamaged data is not expected.
+- If no arm passes, M5 has no shown value on this cohort and is closed.
+
+**H1 is closed.** `m11_compact`, its second and last test: -15 s (-2.1%) [-41, 12] raw, 7 of 10; +33 s (+5.6%) [-7, 77] filtered, 4 of 10
+(`docs/results/wave4-first.md`, `wave4-first-pairs.md`, config `fa5f5555eab9`). Giving the experts elapsed use directly does not close the
+gap to ridge, so the missing input is not the reason for it.

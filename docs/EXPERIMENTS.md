@@ -64,3 +64,21 @@ only; the code hash is the same). Scores: `docs/results/wave2.json`. No refit wa
 | m4_attention (m1_physical) | 0 | 40 | 50e3eecf9e35 | 372,185 | 186 s | 714.7 s | fails |
 
 Fit times are longer than in wave 1 because other programs shared the processor.
+
+## Wave 3 and the first arm of wave 4 (inner roles, 2026-12-24)
+
+10 outer folds x 4 inner roles, seed 0, CPU, 2 threads, commits `53ee77f`, `86b81d6`, `61529a8`, `06b841f` (they differ in documents and evaluation only;
+the code hash is the same). Scores: `docs/results/wave3.json`, `wave3-pairs.json`, `wave3-damage.json`, `wave4-first.json`. No refit was made,
+no test tool was forecast. None of 360 failed.
+
+| Arm (parent) | Seed | Fits | Config hash | Parameters | Median fit | Inner MAE, raw | Same filter | Reading |
+|---|---|---|---|---|---|---|---|---|
+| m4_repaired (m4_attention) | 0 | 40 | ab63177864eb | 372,249 | 156 s | 667.1 s | 511.8 s | best neural arm; gain over `m4_zero` inside the seed noise |
+| m5_damage (m4_repaired) | 0 | 40 | 5895773b5ad7 | 372,249 | 176 s | 683.1 s | 531.6 s | fails; scaling fault (D-027) |
+| m5_quality (m5_damage) | 0 | 40 | 152ed6b0df01 | 372,909 | 166 s | 693.0 s | 567.9 s | fails; scaling fault (D-027) |
+| m5_rank (m5_quality) | 0 | 40 | 4be093fbec3e | 372,909 | 159 s | 718.1 s | 596.2 s | outage screen met against its parent only, two flags; scaling fault (D-027) |
+| m5_confidence (m5_quality) | 0 | 40 | 1ac21332bfaf | 372,909 | 156 s | 705.3 s | 572.8 s | fails; scaling fault (D-027) |
+| m6_shared (m1_physical) | 0 | 40 | 19781b97f08a | 362,231 | 137 s | 712.9 s | 595.5 s | fails |
+| m6_split (m6_shared) | 0 | 40 | fc7d27e8ac88 | 371,495 | 141 s | 747.4 s | 545.1 s | fails; outage screen met, two flags |
+| m6_redundancy (m6_split) | 0 | 40 | 6db1cc9de52c | 371,495 | 136 s | 761.8 s | 561.6 s | fails |
+| m11_compact (m1_physical) | 0 | 40 | fa5f5555eab9 | 360,471 | 161 s | 707.6 s | 617.1 s | fails, last test of H1 |
