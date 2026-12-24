@@ -370,3 +370,7 @@ After a shutdown nothing finished is lost: each fit is written whole when it end
 python -B -m training.jobs unlock
 python -B scripts/run_local.py wave3-repeat --workers 4 --leftover
 ```
+
+**Correction to D-028, same day.** The repeat of the robustness arms is not running either. Its five arms (`m5_scale`, `m5b_*`) are registered under
+wave 4, so the owner's instruction covers them. Five of its 200 fits (`m5_scale`, folds 0 and 1) had finished before the instruction and are kept;
+their scores were not read. The job plan `wave3-repeat` exists but has not been started. It waits for the owner like the rest of wave 4.

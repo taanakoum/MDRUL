@@ -1,4 +1,4 @@
-# Step 7: missing and damaged sources (repeated arms are running)
+# Step 7: missing and damaged sources (repeated arms wait for the owner)
 
 Reference: guide 6.1, 6.4, 12.1 (M5), 12.3, 15.2, 15.3; `PLAN.md` step 7; D-021, D-025 to D-027.
 
@@ -30,7 +30,7 @@ commit `01e6af5`), so their 920 fits stay valid. All 148 tests in 46 classes pas
 
 ## Second run
 
-`m5_scale`, `m5b_damage`, `m5b_quality`, `m5b_rank`, `m5b_confidence`, 200 fits, job plan `wave3-repeat`, started 2026-12-24. Expectations and stopping rule: D-027; how to go on after a shutdown: D-028.
+`m5_scale`, `m5b_damage`, `m5b_quality`, `m5b_rank`, `m5b_confidence`, 200 fits, job plan `wave3-repeat`. Five fits exist, the rest waits for the owner. Expectations and stopping rule: D-027; how to go on after a shutdown: D-028.
 
 ## Open
 
