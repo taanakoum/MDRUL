@@ -27,6 +27,7 @@
 | P23 | 5 | Wave 2 stood still from 15:45 to 18:17 | Fits waited for 2.5 free cores; other programs left about 2 | `run_local.py --leftover`: lowest priority, start at one free core | `test_resources` |
 | P24 | 8 | S3 got worse with training | The encoder moved away from its slow copy and the prediction was charged for it; the predictor's rate was too small | Starts from the slow copy's current pass; predictor at 1e-3; mean of earlier passes as control (D-024) | `test_pretraining.Losses` |
 | P25 | 7 | The damage test could not be started, then refused its own models | It loaded WP09 code before the path to it was set, and ran with 4 threads where the fits used 2 (differences up to 6e-7) | Path first; thread count taken from the fit; every command is now started by a test | `test_resources.Commands`, `test_report.Tables` |
+| P26 | 7 | Trust rose when force was damaged; the state model's loss jumped above 1,000 | Shares that are always 0 in clean data had a spread of 0.0001, so damage entered as thousands of standard deviations | Spread of at least 0.1 in new arms; warning above 100 (D-027) | `test_sources.Parts` |
 
 ## Open
 
