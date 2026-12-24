@@ -3,7 +3,7 @@
 **Status (2026-12-24):** steps 1 and 2 are done: the wrapper reproduces WP09 exactly on real data (`docs/progress/step-02.md`).
 Code and tests for steps 3 to 11 and for wear adaptation (step 12) are written. Waves 1 to 3 and `m11_compact` (steps 5 to 8, 920 fits)
 are read: no MDRUL module has shown value yet, and ridge on elapsed use and force descriptors leads every neural arm (D-020, D-025 to
-D-027). The robustness arms had a scaling fault and are being repeated; the rest of wave 4 follows.
+D-027). The robustness arms had a scaling fault and are being repeated; wave 4 waits for the owner (D-028).
 
 **Question:** does source-aware use of new evidence and earlier inspections improve remaining-life and wear prediction on
 a tool the model has never seen, beyond simple exposure and descriptor controls?

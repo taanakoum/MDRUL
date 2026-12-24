@@ -30,7 +30,7 @@ commit `01e6af5`), so their 920 fits stay valid. All 148 tests in 46 classes pas
 
 ## Second run
 
-`m5_scale`, `m5b_damage`, `m5b_quality`, `m5b_rank`, `m5b_confidence`, 200 fits, started 2026-12-24 11:37. Expectations and stopping rule: D-027.
+`m5_scale`, `m5b_damage`, `m5b_quality`, `m5b_rank`, `m5b_confidence`, 200 fits, job plan `wave3-repeat`, started 2026-12-24. Expectations and stopping rule: D-027; how to go on after a shutdown: D-028.
 
 ## Open
 

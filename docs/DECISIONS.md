@@ -358,3 +358,15 @@ The first expectation of D-026 held: training on damage lowers the loss under da
 **H1 is closed.** `m11_compact`, its second and last test: -15 s (-2.1%) [-41, 12] raw, 7 of 10; +33 s (+5.6%) [-7, 77] filtered, 4 of 10
 (`docs/results/wave4-first.md`, `wave4-first-pairs.md`, config `fa5f5555eab9`). Giving the experts elapsed use directly does not close the
 gap to ridge, so the missing input is not the reason for it.
+
+## D-028, 2026-12-24: wave 4 waits (owner)
+
+The owner is travelling with this computer and will switch it off. Wave 4 is not started until the owner says so. Of its arms only
+`m11_compact` has run. The repeat of the wave 3 robustness arms (D-027) runs alone, as job plan `wave3-repeat`, for as long as the computer is on.
+
+After a shutdown nothing finished is lost: each fit is written whole when it ends. To go on, with no other run active:
+
+```bash
+python -B -m training.jobs unlock
+python -B scripts/run_local.py wave3-repeat --workers 4 --leftover
+```
