@@ -22,6 +22,12 @@ from models.reliability import Reliability
 from models.wear import WearHead
 
 
+# Quality numbers are shares between 0 and 1 (missing samples, dead axes, dark pixels). In clean recordings most are always 0, so
+# their measured spread is WP05's floor of 0.0001 and one dead axis enters as 6,667 standard deviations (D-027). With this
+# smallest spread no share can lie more than 10 away from its mean.
+SHARE_SPREAD = 0.1
+
+
 @dataclass(frozen=True)
 class Architecture:
     """One field per intervention, so an arm states exactly what it changes. The defaults are WP09's A1."""
@@ -31,6 +37,7 @@ class Architecture:
     interaction: str = "none"     # none, zero, latest, attention, repaired (attention with distinct queries and source marks)
     private: str = "none"         # none, shared, split
     reliability: str = "gate"     # gate (WP05), source_aware
+    quality: str = "spread"       # spread (WP05: in units of the clean spread), share (spread of at least SHARE_SPREAD)
     observation: str = "pca"      # pca, supervised
     width: int = 16
     readout: str = "source"       # source (WP06 trunk), compact (guide 8.1)
@@ -44,7 +51,7 @@ class Architecture:
     def __post_init__(self):
         allowed = dict(fusion=("F0", "F1"), bypass=("none", "zero", "absolute", "relative"),
                        interaction=("none", "zero", "latest", "attention", "repaired"), private=("none", "shared", "split"),
-                       reliability=("gate", "source_aware"), observation=("pca", "supervised"),
+                       reliability=("gate", "source_aware"), quality=("spread", "share"), observation=("pca", "supervised"),
                        readout=("source", "compact"), experts=("posterior", "single", "features"),
                        location=("free", "baseline"), wear=("none", "level", "increment"))
         for k, v in allowed.items():
@@ -209,6 +216,9 @@ class Evidence(Fusion):
 
     def fit_scales(self, by_tool, units):
         super().fit_scales(by_tool, units)
+        if self.arch.quality == "share":
+            for scale in self.qscale:
+                scale.sd.clamp_(min=SHARE_SPREAD)
         if self.physical is not None:
             self.physical.fit(by_tool, units)
         if self.chips is not None:

@@ -41,6 +41,14 @@ arms:
   m5_rank: {parent: m5_quality, change: "damaged source must be trusted less than its clean version (0.1)", wave: 3, weights: {rank: 0.1}}
   m5_confidence: {parent: m5_quality, change: "damage may not narrow the forecast (0.1)", wave: 3, weights: {confidence: 0.1}}
 
+  # The M5 arms above ran with quality numbers in units of their clean spread, so damage entered as thousands of standard
+  # deviations and trust could not learn (D-027). They are kept as they ran and repeated here with the scale repaired.
+  m5_scale: {parent: m4_repaired, change: "quality numbers keep a spread of at least 0.1", wave: 4, architecture: {quality: share}}
+  m5b_damage: {parent: m5_scale, change: "damaged recordings and photos in training (50/30/20 mix)", wave: 4, damaged: true}
+  m5b_quality: {parent: m5b_damage, change: "source-aware reliability with an absolute trust output", wave: 4, architecture: {reliability: source_aware}}
+  m5b_rank: {parent: m5b_quality, change: "damaged source must be trusted less than its clean version (0.1)", wave: 4, weights: {rank: 0.1}}
+  m5b_confidence: {parent: m5b_quality, change: "damage may not narrow the forecast (0.1)", wave: 4, weights: {confidence: 0.1}}
+
   # ---- M6: shared and private features
   m6_shared: {parent: m1_physical, change: "shared projection per source", wave: 3, architecture: {private: shared}}
   m6_split: {parent: m6_shared, change: "adds private projections that reach the readouts", wave: 3, architecture: {private: split}}

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import data.source  # noqa: F401
 import numpy as np
 import torch
+from wp04.adapters import CoordinateScale
 from wp05.observation import fit_map
 from wp05.pilot import suites
 from wp05.replay import View, training_view
@@ -31,6 +32,7 @@ from training.monitor import Monitor
 NATURAL = View("physical")
 LAG = 4  # passes between two readings of the same place on a Nonastreda tool (PLAN.md section 2)
 WARN = wp09.WARN
+FAR = 100  # standard deviations; clean data and correctly scaled damage stay below 15
 
 
 @dataclass
@@ -285,7 +287,28 @@ class Fit:
         return fit_standard(groups, self.fit_tools)
 
     def train(self):
+        """Trains all stages and warns when a scaled input was far outside the range of the clean training data (D-027)."""
+        def note(name):
+            def hook(module, args, out):
+                if out.numel():
+                    largest[name] = max(largest.get(name, 0.0), float(out.detach().abs().max()))
+            return hook
+        largest = {}
+        hooks = []
         self.prepare()
+        try:
+            hooks = [m.register_forward_hook(note(n)) for n, m in self.evidence.named_modules() if isinstance(m, CoordinateScale)]
+            model = self.train_stages()
+        finally:
+            for h in hooks:
+                h.remove()
+        self.largest_input = largest
+        for n, v in largest.items():
+            if v > FAR:
+                self.warn(f"input {n} reached {v:.0f} standard deviations")
+        return model
+
+    def train_stages(self):
         self.run_stage("fusion")
         self.evidence.eval()
         self.conditions.eval()
@@ -368,4 +391,4 @@ class Fit:
                 out[u]["wear_mae_um"] = float((o["wear"][..., 0][known] - w[known]).abs().mean()) if known.any() else None
         params = {n: sum(p.numel() for p in m.parameters()) for n, m in (("all", self.model), ("evidence", self.evidence),
                                                                         ("hmm", self.model.hmm), ("experts", self.model.experts))}
-        return dict(tools=out, observation_effective_rank=self.spread(), parameters=params)
+        return dict(tools=out, observation_effective_rank=self.spread(), parameters=params, largest_input=getattr(self, "largest_input", None))

@@ -15,9 +15,10 @@ from wp05.replay import View, replay  # noqa: E402
 from data.batch import pack  # noqa: E402
 from models.decomposition import Decomposition, redundancy  # noqa: E402
 from evaluation.attention import likeness, watched  # noqa: E402
-from models.fusion import Architecture, HistoricalAttention, written_from_present  # noqa: E402
+from models.fusion import Architecture, Evidence, HistoricalAttention, written_from_present  # noqa: E402
 from models.memory import Memory, recall  # noqa: E402
 from models.reliability import Reliability  # noqa: E402
+from objectives.robustness import quality_order  # noqa: E402
 from tests.fixtures import tools as fx  # noqa: E402
 
 FULL = Architecture(fusion="F0", bypass="relative", interaction="attention", private="split",
@@ -260,6 +261,38 @@ class Parts(unittest.TestCase):
         x = s.clone().requires_grad_()
         net(q, known, x, fresh, other, age)[0][0, 0, 0].backward()
         self.assertEqual(float(x.grad[0, 0, 1:].abs().sum()), 0.0)  # other sources are a fixed reference
+
+    def test_the_ranking_penalty_can_teach_distrust_of_a_dead_axis(self):
+        """In units of the clean spread a dead axis was 6,667 standard deviations: trust stuck at 0 or 1 without gradient (D-027)."""
+        data = fx.tools()
+        assets = fx.assets(data)
+        clean = {u: fx.batch([p], assets) for u, p in fx.packets(data).items()}
+        for b in clean.values():  # as in the real clean recordings: nothing missing, no dead axis
+            b["quality"][..., 0, 0] = b["quality"][..., 0, 3] = 0.0
+        u = sorted(clean)[0]
+        dead = {k: v.clone() if torch.is_tensor(v) else v for k, v in clean[u].items()}
+        dead["quality"][..., 0, 0] = dead["quality"][..., 0, 3] = 2 / 3
+        gap = {}
+        for scale in ("spread", "share"):
+            torch.manual_seed(0)
+            net = Evidence(Architecture(reliability="source_aware", quality=scale))
+            net.fit_scales(clean, sorted(clean))
+            net.eval()
+            with torch.no_grad():
+                far = float(net(dead)["emission_quality"].abs().max())
+            self.assertLessEqual(far, 10.0) if scale == "share" else self.assertGreater(far, 1000.0)
+            step = torch.optim.Adam(net.trust.parameters(), 1e-2)
+            for _ in range(60):
+                a, b = net(clean[u]), net(dead)
+                keep = a["fresh"] & b["fresh"]
+                keep[..., 1:] = False
+                step.zero_grad()
+                quality_order(a["trust"].detach(), b["trust"], keep).backward()  # the clean version is held, so only distrust helps
+                step.step()
+            with torch.no_grad():
+                gap[scale] = float((net(clean[u])["trust"] - net(dead)["trust"])[keep].mean())
+        self.assertGreaterEqual(gap["share"], 0.08)
+        self.assertLess(gap["spread"], 0.0)
 
     def test_weights_sum_to_one_even_when_every_source_is_extremely_old(self):
         net = Reliability(1.0)
