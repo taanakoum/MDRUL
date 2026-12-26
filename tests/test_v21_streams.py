@@ -107,5 +107,23 @@ class Streams(unittest.TestCase):
             self.assertEqual(bool(s["fresh"][i, 2] and s["slot_mask"][i, 1]), there)
 
 
+class SecondRecording(unittest.TestCase):
+    def test_two_recordings_of_one_pass_share_their_references(self):
+        """Handbook 16.6.2 needs two independent recordings of a pass; WP02's replay accepts one."""
+        from wp02.features import replay
+
+        rng = np.random.default_rng(0)
+        op, a, j, back = np.array([1, 2, 2, 3, 6, 6, 7]), rng.normal(size=(7, 3, 8)), rng.normal(size=(7, 12)), rng.normal(size=(3, 8))
+        v, m = streams.descriptors(op, a, j, back)
+        one = np.array([0, 1, 3, 4, 6])
+        want = replay(op[one], a[one], j[one], back)
+        np.testing.assert_array_equal(v[one], want[0])  # nothing changes for the first recordings
+        np.testing.assert_array_equal(m[one], want[1].reshape(-1, 3, 3))
+        np.testing.assert_array_equal(v[2], replay(op[[0, 2]], a[[0, 2]], j[[0, 2]], back)[0][1])
+        rows = np.array([0, 1, 3, 5])
+        np.testing.assert_array_equal(v[5], replay(op[rows], a[rows], j[rows], back)[0][3])
+        self.assertTrue((v[5] != v[4]).any())
+
+
 if __name__ == "__main__":
     unittest.main()

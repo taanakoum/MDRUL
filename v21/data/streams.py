@@ -51,6 +51,22 @@ def report_quality(on, unconsumed):
     return 1 - on.mean(), 0.0, 0.0, 1 - unconsumed, on.mean()
 
 
+def descriptors(op, absolute, joint, fallback):
+    """WP02's force descriptors [N, 60] and reference modes [N, 3, 3]. That replay knows one recording per pass. A second,
+    independent recording of a pass is compared with the same references as the first one, and never becomes a reference."""
+    first = np.r_[True, np.diff(op) > 0]
+    v, modes = physical_replay(op[first], absolute[first], joint[first], fallback)
+    if first.all():
+        return v, modes.reshape(-1, 3, 3)
+    out = np.empty((len(op), 60)), np.empty((len(op), 9))
+    out[0][first], out[1][first] = v, modes
+    for i in np.flatnonzero(~first):
+        rows = np.r_[np.flatnonzero(first & (op < op[i])), i]
+        v, modes = physical_replay(op[rows], absolute[rows], joint[rows], fallback)
+        out[0][i], out[1][i] = v[-1], modes[-1]
+    return out[0], out[1].reshape(-1, 3, 3)
+
+
 def regime(a):
     """[L, 3] settings that governed the time before each event, as far as they were known when that time began (V21-D3):
     turning speed (never measured on line here), log duration of the previous pass, mean log force RMS of the first four passes."""
@@ -135,9 +151,7 @@ def build(trace, assets, texts=None):
         if p.query:
             last_end = p.time
     if forces:
-        op = a["operation"][forces]
-        v, modes = physical_replay(op, a["absolute"][forces], a["joint"][forces], assets.force)
-        a["physical"][forces], a["reference"][forces] = v, modes.reshape(-1, 3, 3)
+        a["physical"][forces], a["reference"][forces] = descriptors(a["operation"][forces], a["absolute"][forces], a["joint"][forces], assets.force)
     a["joint_relative"] = joint_relative(trace, assets.joint)
     # ---- pointers
     f, at = a["fresh"], np.arange(n)

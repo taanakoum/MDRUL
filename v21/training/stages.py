@@ -22,6 +22,7 @@ from v21.training import crossfit, gradient_audit, loop, pretrain, store, target
 from v21.training.pretrain import Plan
 from v21.training.replays import collate, monitor_views
 
+DOMINANT = 0.98  # largest share of passes one state may hold at the end of P5b
 CEILING = dict(P4=50, P5a=40, P5b=60, P6=35, P7=50, P8a=25, P8b=25, P9a=15, P9b=15, PA=25, P6w=40)
 ORDER = ("P1", "P2", "P3", "P4", "P5a", "P5b", "P6", "P7", "P8a", "P8b", "P9a", "P9b", "PA", "P6w")  # the place gives each stage its random numbers
 ADAPT, READ = ("adapters.", "factors."), ("operating.", "bypass.", "chip_numbers.", "gates.integrity", "gates.fast", "gates.age", "attention.")
@@ -137,7 +138,7 @@ def facts(role):
     for u in role.fit:
         g = np.diff(role.source.series[u].tau, prepend=0.0)
         gaps.append(np.median(g[g > 0]))
-    return dict(w, gap_s=float(np.median(gaps)), life_s=float(np.exp(role.life.mu)))
+    return dict(w, gap_s=float(np.median(gaps)), life_s=float(100 * np.exp(role.life.mu)))  # the fitted lifetime counts in 100 s
 
 
 def build(role, design, seed):
@@ -208,7 +209,7 @@ class Course:
                     continue
                 self.do(s)
                 self.disk.save(self.keys[s], dict(stage=s, net=self.net.state_dict(), report=self.report, valued=self.valued,
-                                                  reference=self.reference.adapters.state_dict(), scorer=None if self.scorer is None else self.scorer.net.state_dict()))
+                                                  reference=self.reference.adapters.state_dict(), scorer=None if self.scorer is None else self.scorer.state_dict()))
         return self
 
     def do(self, s):
@@ -224,7 +225,7 @@ class Course:
         self.reference = Reference(self.net, got["reference"])
         if got["scorer"] is not None:
             self.scorer = Scorer(self.net)
-            self.scorer.net.load_state_dict(got["scorer"])
+            self.scorer.restore(got["scorer"])
         self.forget()
 
     def cached(self, name, make):
@@ -488,7 +489,20 @@ class Course:
                    lambda i, _: self.likelihood(i), self.sequence_monitor(self.net), natural_only=True)
         self.net.start_filter()
         self.forget("state", "read")
-        self.report["P5b"]["fitted"] = self.dynamics()
+        self.report["P5b"].update(fitted=self.dynamics(), occupancy=self.occupancy())
+
+    @torch.no_grad()
+    def occupancy(self):
+        """Share of each state over the passes of the fit tools, each tool counting once. P5b ends only if no state holds
+        nearly all of them: such a filter says nothing, and later stages cannot repair it (handbook 10.2, 15.5)."""
+        rows = []
+        for u in self.role.fit:
+            x = self.batch([self.role.item(u)], ("encoded", "state"))
+            rows.append(x["state"]["gamma"][x["b"]["query"] & x["b"]["valid"]].mean(0))
+        share = torch.stack(rows).mean(0)
+        if not torch.isfinite(share).all() or share.max() > DOMINANT:
+            raise ArithmeticError(f"P5b: one state holds nearly every pass of the fit tools: {[round(v, 4) for v in share.tolist()]}")
+        return share.tolist()
 
     @torch.no_grad()
     def dynamics(self):

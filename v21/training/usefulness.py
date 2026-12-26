@@ -15,7 +15,7 @@ from data.cohort import Labels
 from v21.data import streams
 from v21.models.lifetime import Lifetime
 from v21.objectives import supervised as loss
-from v21.training import loop, targets
+from v21.training import loop, store, targets
 from v21.training.crossfit import without_force
 from v21.training.replays import Replays, collate, monitor_views
 
@@ -66,6 +66,12 @@ class Scorer(nn.Module):
         # sizes of change that fit tools show from one capture to the next: force and photo, each position and all together
         self.register_buffer("levels", torch.zeros(2, 5, 101, dtype=torch.float64))
         self.register_buffer("support", torch.zeros(2, 5))
+
+    def restore(self, state):
+        """From a stored state_dict: everything learned up to P8a, and the sizes of change. Later parts are never asked."""
+        store.adopt(self.net, {k.removeprefix("net."): v for k, v in state.items() if k.startswith("net.")}, "P8a")
+        self.levels.copy_(state["levels"])
+        self.support.copy_(state["support"])
 
     @staticmethod
     def change(b, e):

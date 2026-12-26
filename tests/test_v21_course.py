@@ -78,6 +78,34 @@ class Ownership(Short):
         self.assertTrue(all(p.requires_grad for n, p in c.net.named_parameters() if n.startswith("adapters.")))
 
 
+class States(Short):
+    def test_chain_starts_with_the_length_of_a_life(self):
+        """The rates once started 100 times too fast (a life in units of 100 s taken for seconds): every tool was in its last
+        state before the first pass ended, and no training could bring it back."""
+        for design in (Design(), Design(proportional=True), Design(phases=(1, 1, 1, 1), nodes=1)):
+            c = course(design)
+            lives = c.role.lives
+            self.assertTrue(min(lives) < c.facts["life_s"] < max(lives), (c.facts["life_s"], lives))
+            rates = c.net.generator.rates(torch.zeros(3).double(), torch.tensor(0.0).double())
+            self.assertAlmostEqual(float((100 / rates).sum()), c.facts["life_s"], delta=0.01 * c.facts["life_s"])
+            x = c.batch([c.role.item(u) for u in FIT])
+            c.net.filtering.fill_(True)
+            gamma = c.net(x["b"], x["base"])["state"]["gamma"][x["b"]["valid"]]
+            self.assertGreater(float(gamma[0].argmax() == 0), 0)
+            self.assertTrue((gamma.mean(0) > 0.02).all(), gamma.mean(0))
+
+    def test_p5_refuses_a_model_with_one_state(self):
+        """Exit rule of P5b (handbook 10.2, 15.5): one state for nearly every pass is no state model."""
+        c = course()
+        c.run(until="P5a")
+        with mock.patch.object(phase_generator.PhaseGenerator, "rates", lambda g, controls, speed, real=phase_generator.PhaseGenerator.rates: 100 * real(g, controls, speed)), \
+                self.assertRaisesRegex(ArithmeticError, "P5b"):
+            c.do("P5b")
+        c = course().run(until="P5b")
+        self.assertEqual(len(c.report["P5b"]["occupancy"]), 4)
+        self.assertAlmostEqual(sum(c.report["P5b"]["occupancy"]), 1, places=6)
+
+
 class Resuming(Short):
     def test_interrupted_run_ends_the_same(self):
         whole = course().run()
@@ -121,6 +149,31 @@ class Resuming(Short):
                 with mock.patch.object(stages.Course, "P4", side_effect=AssertionError("shared")):
                     c.run(until="P7")
                 self.assertEqual(c.done, "P7")
+
+    def test_usefulness_snapshot_survives_a_restart(self):
+        """What P8a fitted besides the network, the sizes of change, was lost when a run continued from disk; and an arm whose
+        later parts have another shape could not continue from the shared P8a at all."""
+        with tempfile.TemporaryDirectory() as d:
+            disk = store.Store(d)
+            first = course(disk=disk)
+            first.run(until="P8a")
+            first.scorer.support.fill_(30.0)  # these few made-up passes would be too few to use, and one epoch gives little trust
+            for n in first.scorer.net.gates.integrity:
+                n[-1].bias.data.fill_(9.0)
+            first.disk.save(first.keys["P8a"], dict(first.disk.load(first.keys["P8a"]), scorer=first.scorer.state_dict()))
+            again, other = course(disk=disk), course(Design(tilt="single"), disk=disk)
+            with mock.patch.object(stages.Course, "do", side_effect=AssertionError("shared")):
+                again.run(until="P8a"), other.run(until="P8a")
+            i = first.role.item(FIT[0])
+            first.valued = again.valued = other.valued = True
+            want = first.frozen(i, "value")
+            self.assertGreater(float(want["surprise"].max()), 0)
+            for c in (again, other):
+                got = c.frozen(c.role.item(FIT[0]), "value")
+                for k in want:
+                    self.assertTrue(torch.equal(got[k], want[k]), k)
+            other.run(until="P8b")
+            self.assertEqual(course(Design(tilt="single"), disk=disk).run(until="P8b").done, "P8b")
 
     def test_one_worker_per_stage(self):
         with tempfile.TemporaryDirectory() as d:

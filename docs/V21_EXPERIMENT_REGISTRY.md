@@ -102,3 +102,43 @@ Coverage of `ridge/seconds` is 0.82 for a nominal 0.90.
 - **Arms:** stored forecasts of V21-F1 scored against the released draws, leave-one-position-out fits, isotonic and
   position-offset wear curves; eligibility recomputed for each, common queries shown as well.
 - **Reading:** does the order of `full`, `f0000`, `ridge/seconds` and `age/lifetime` survive? No arm is chosen from this.
+
+## V21-N1 Does the predicted usefulness choose anything?
+
+- **Handbook:** 16.6.1, 6.11. **Registered** 2026-12-26, before any trained network was intervened on.
+- **Networks:** arm `full` (and `c_value_only`, `g_quality` when trained), all inner roles, parameters frozen. Validation tool only.
+- **Interventions, each replayed through the whole trajectory:** usefulness shuffled among the tool's own events within source,
+  third of its recorded exposure and pattern of new sources (20 draws); integrity shuffled the same way; usefulness zero;
+  usefulness with opposite sign; equal weights; integrity and age only. Upper bound: at every query the best of three
+  forecasts that trust one source only, chosen with the outcome (not attainable).
+- **Reported:** change in NLL and MAE per tool, mean absolute change of the forecast, share of queries where the sign of the
+  predicted usefulness agrees with the measured gain, and the headroom of the bound.
+- **Reading:** if shuffling changes nothing and the bound shows headroom, the gate is unused; if the bound shows none, the
+  sources are redundant. Synthetic positive control: a workshop in which only a quality flag tells which source is right.
+- **Paths:** loss of the force recording split into total, neural-only and physical-forecast-only effect, with the interaction.
+
+## V21-N2 Does repeating a source add evidence?
+
+- **Handbook:** 16.6.2, 6.5. **Registered** 2026-12-26.
+- **Views of the same recordings:** the report delivered again word for word; the report in its second wording; a second
+  recording of the same pass with a new identity and slightly different values (its moderately noisy copy); the parent recording
+  deleted at its source; only its delivery lost.
+- **Requirement:** the repeated report changes no output by more than 1e-6 relative. The second recording must be able to change
+  the state. Paraphrase drift is reported as measured.
+
+## V21-N3 What identifies the speed of a tool?
+
+- **Handbook:** 16.6.3, 7.10. **Registered** 2026-12-26.
+- **Posteriors at the same prefixes (25%, 50%, 75% of the recorded passes):** survival only, force only, photo only, both.
+- **Question:** which of them ranks the validation tools by the wear they gain per 100 s after the prefix? Because each role has
+  one validation tool, ranks are taken within an outer fold's four roles and pooled over folds.
+- **Wear controls on the same later readings at the same position:** last reading at that position; population curve with
+  position offsets; the same with a tool-specific slope from the readings so far; independent slopes per position; a Kalman
+  filter with level, slope and offsets; and the network's level and rate, which never saw a reading of the tool. Position
+  labels shuffled within tool as the negative control.
+
+## V21-N4 Is usefulness a property of the source or of the forecaster?
+
+- **Handbook:** 16.6.4. **Registered** 2026-12-26.
+- **Compared:** measured gains on the same tools, replays and queries by the full and by the compact teacher (rank correlation per
+  source); usefulness learned from one teacher judged against gains of the other; computing time of both.
