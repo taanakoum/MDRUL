@@ -11,6 +11,7 @@ import torch
 from wp05.replay import Report, View
 
 from data.batch import fit_assets
+from objectives.survival import EXACT
 from v21.data import events as real
 from v21.data import streams
 from v21.data.events import BURSTS, NATURAL, Spec, draw
@@ -53,7 +54,7 @@ class Released:
         """{photo event: four lightly relit versions}"""
         from data.features import load
         rows = [load(f"image-mild-{i}") for i in range(4)]
-        return {e.key: [r[e.key.rsplit("/", 1)[0]]["tokens"] for r in rows] for e in self.events(u, Spec()) if e.key.endswith("/image")}
+        return {e.key: [r[e.key.rsplit("/", 1)[0]]["tokens"] for r in rows] for e in real.events(u, Spec()) if e.key.endswith("/image")}
 
 
 class Made:
@@ -154,6 +155,7 @@ class Replays:
         lives = [labels.tails[u] for u in self.fit]
         from models.prognostics import fit_lifetime
         life = fit_lifetime(lives)
+        self.lives = [exact if kind == EXACT else lower for kind, exact, lower, _ in lives]
         self.life = life
         self.assets = fit_assets(source.series, self.fit, float(100 * np.exp(life.mu + life.sigma**2 / 2)))
         self.anchors = crossfit.Anchors(source.series, labels, self.fit, anchor)
@@ -179,6 +181,11 @@ class Replays:
                 out.twin = np.array([first.get(e, -1) for e in s["events"]])
             self.items[key] = out
         return self.items[key]
+
+    def wear(self, u):
+        """{pass: measured wear} of a tool whose labels this role may see."""
+        names = {str(e).split("/")[0] for e in self.source.series[u].ids}
+        return {k.split("/")[0]: v for k, v in self.labels.wear.items() if k.split("/")[0] in names}
 
     def altered(self, u, k):
         """Item k of the pool of tool u; the draw depends on the tool's place in the role, never on its name."""

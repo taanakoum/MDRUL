@@ -233,14 +233,27 @@ def rebuilt(e, b, net, reference, weight):
     return reduce(F.smooth_l1_loss(x, reference.detach(), reduction="none").mean(-1), fresh, weight)
 
 
+def settings(e, b, net, weight):
+    """L_ctx: the context part must tell the measured operating conditions (standardized; constant or unmeasured ones are left
+    out). The release records no speed, feed or depth, so these are the measured ones of V21-D3."""
+    fresh = b["fresh"] & b["valid"][..., None]
+    known = b["regime"].isfinite() & (net.regime_sd > 0.02)
+    y = ((b["regime"] - net.regime_mean) / net.regime_sd).nan_to_num(0.0).float()[:, :, None]
+    x = torch.stack([net.factors.controls[m](e["c"][:, :, m]) for m in range(3)], 2)
+    keep = fresh[..., None] & known[:, :, None]
+    each = torch.where(keep, huber(x - y), 0.0).sum(-1) / keep.sum(-1).clamp_min(1)
+    return reduce(each, keep.any(-1), weight)
+
+
 def factors(e, b, net, reference, weight, unit):
-    """L_fact of handbook 5.4. The context term needs measured settings; this release has none, so it stays unsupported."""
+    """L_fact of handbook 5.4."""
     recon = rebuilt(e, b, net, reference, weight)
     if net.design.factors == "single":  # one map without separation (R4)
         return recon, dict(recon=recon, private=None, context=None, settings=None)
     sp, sc = separation(e, b, unit)
-    parts = [x * w for x, w in ((recon, 1.0), (sp, 0.05), (sc, 0.02)) if x is not None]
-    return (sum(parts) if parts else None), dict(recon=recon, private=sp, context=sc, settings=None)
+    told = settings(e, b, net, weight) if net.design.factors != "no_context" else None
+    parts = [x * w for x, w in ((recon, 1.0), (told, 0.25), (sp, 0.05), (sc, 0.02)) if x is not None]
+    return (sum(parts) if parts else None), dict(recon=recon, private=sp, context=sc, settings=told)
 
 
 # ---- revisions ---------------------------------------------------------------------------------------------------
