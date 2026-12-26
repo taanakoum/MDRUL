@@ -119,6 +119,14 @@ class Lifetime:
             out[on] = value
         return out
 
+    @property
+    def shape(self):
+        """Leading dimensions, without the components."""
+        return self.mu.shape[:-1]
+
+    def detach(self):
+        return Lifetime(self.log_weight.detach(), self.mu.detach(), self.sd.detach(), None if self.eta is None else self.eta.detach(), self.edges)
+
     def __getitem__(self, index):
         return Lifetime(self.log_weight[index], self.mu[index], self.sd[index], None if self.eta is None else self.eta[index],
                         self.edges)
