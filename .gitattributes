@@ -4,3 +4,4 @@
 *.sbatch text eol=lf
 *.json text eol=lf
 *.lock text eol=lf
+docs/guide/*.md -text
