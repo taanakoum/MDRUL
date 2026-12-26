@@ -12,6 +12,7 @@ import torch
 from wp05.pilot import suites
 
 from v21.data.events import NATURAL, Spec
+from v21.evaluation.piecewise import Piecewise
 from v21.models.lifetime import EDGES, Lifetime
 from v21.training.replays import monitor_views
 
@@ -44,7 +45,10 @@ def record(stream, life, **more):
     """stream: one item's stream; life: Lifetime over its events [L] or [1, L]. Keeps the pass ends only."""
     q = np.flatnonzero(stream["query"])
     flat = lambda x: x.detach().reshape(-1, x.shape[-1])[torch.from_numpy(q)].numpy()  # noqa: E731
-    out = dict(events=np.array([str(stream["events"][i]) for i in q]), tau_s=np.asarray(stream["time"], float)[q], log_weight=flat(life.log_weight), mu=flat(life.mu), sd=flat(life.sd))
+    out = dict(events=np.array([str(stream["events"][i]) for i in q]), tau_s=np.asarray(stream["time"], float)[q])
+    if isinstance(life, Piecewise):
+        return dict(out, log_hazard=flat(life.log_hazard), edges=np.array(life.edges, float))
+    out.update(log_weight=flat(life.log_weight), mu=flat(life.mu), sd=flat(life.sd))
     if life.eta is not None:
         out["eta"], out["edges"] = flat(life.eta), np.array(life.edges, float)
     for k, v in more.items():
@@ -107,6 +111,8 @@ def lifetime(r):
     t = lambda k: torch.from_numpy(np.asarray(r[k], float))  # noqa: E731
     if "age_mu" in r:
         return Remaining(t("age_mu"), t("age_sd"), t("tau_s"))
+    if "log_hazard" in r:
+        return Piecewise(t("log_hazard"), r["edges"].tolist())
     return Lifetime(t("log_weight"), t("mu"), t("sd"), t("eta") if "eta" in r else None, tuple(r["edges"].tolist()) if "edges" in r else EDGES)
 
 
