@@ -21,10 +21,13 @@ def wear(r, truth, key="wear"):
 
 def ahead(r, truth, steps=1):
     """The next reading at the same position, predicted now from level, position and rate; beside it the same position's last
-    reading carried forward (steps = 1 is the next visit). Only readings the model could not have seen yet are predicted."""
+    reading carried forward (steps = 1 is the next visit). Only readings the model could not have seen yet are predicted. A
+    network without the progression part predicts its present wear, read from the states, for the next visit too."""
     at, y = passes(r, truth)
-    if "mean_rate" not in r or not len(at):
+    if not len(at) or ("mean_rate" not in r and "state_wear" not in r):
         return None
+    if "mean_rate" not in r:
+        r = dict(r, wear=np.asarray(r["state_wear"], float), mean_rate=np.zeros(len(r["events"])))
     rows, last = [], {}
     for n, (i, v) in enumerate(zip(at, y)):
         b = int(r["block"][i])

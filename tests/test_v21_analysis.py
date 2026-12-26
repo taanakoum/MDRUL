@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from scipy.integrate import quad
 
-from v21.evaluation import calibration, diagnosis, factorial, revisions
+from v21.evaluation import analysis, calibration, diagnosis, factorial, revisions, scores
 from v21.evaluation.piecewise import Piecewise
 from v21.evaluation.records import Remaining, lifetime
 from v21.models.lifetime import Lifetime
@@ -204,6 +204,74 @@ class Contrasts(unittest.TestCase):
         self.assertEqual((p["most_influential"], p["mean_without_it"], p["wins"], p["sign_changes"]), ("c", -1.0, 2, True))
         self.assertEqual(factorial.holm(dict(x=0.01, y=0.04, z=0.03)), dict(x=0.03, z=0.06, y=0.06))
         self.assertAlmostEqual(factorial.sign_flip(np.ones(10)), 2 / 1024)
+
+
+class Measures(unittest.TestCase):
+    """The table of V21-F1 from stored forecasts."""
+
+    @staticmethod
+    def arm(shift=0.0, views=("natural", "no_force_8x5", "late_1", "feed/subset/I")):
+        folds, y, wear = {}, {}, {}
+        for f in range(2):
+            folds[f] = []
+            for k in range(2):
+                u, rows = f"T{2 * f + k}", {}
+                for j, v in enumerate(views):
+                    r = record(10 * f + k)
+                    r["events"] = np.array([e.replace("T1R", f"{u}R") for e in r["events"]])
+                    r["mu"] = r["mu"] + shift + 0.1 * j
+                    r["block"], r["wear"], r["mean_rate"] = np.arange(12) % 4 + 1, 30 + r["tau_s"] / 50, np.full(12, 2.0)
+                    rows[u, v] = r
+                y.update({e: float(1300 - t) for e, t in zip(r["events"], r["tau_s"]) if t < 1300})
+                wear.update({e: 30 + t / 50 for e, t in zip(r["events"], r["tau_s"])})
+                folds[f].append(rows)
+        return folds, y, wear
+
+    def test_numbers_by_hand(self):
+        folds, y, wear = self.arm()
+        t = analysis.measures(folds, y, wear)
+        self.assertEqual(sorted(t), ["T0", "T1", "T2", "T3"])
+        r = folds[1][0]["T2", "natural"]
+        on = np.array([e in y for e in r["events"]])
+        truth = np.array([y[e] for e in r["events"][on]])
+        self.assertAlmostEqual(t["T2"]["mae_s"], abs(lifetime(r).mean().numpy()[on] - truth).mean(), places=9)
+        nll = -lifetime(r)[torch.from_numpy(on)].log_pdf(torch.from_numpy(truth)).numpy()
+        self.assertAlmostEqual(t["T2"]["early_nll"], nll[: int(np.ceil(on.sum() / 3))].mean(), places=9)
+        self.assertLess(t["T2"]["wear_next_um"], 1e-9)
+        hidden = [scores.tool(folds[1][0]["T2", v], y)["mae_s"] for v in ("no_force_8x5", "feed/subset/I")]
+        self.assertAlmostEqual(t["T2"]["outage_mae_s"], np.mean(hidden), places=9)
+        altered = [scores.tool(folds[1][0]["T2", v], y)["nll"] for v in ("no_force_8x5", "late_1")]
+        self.assertAlmostEqual(t["T2"]["criterion"], 0.5 * nll.mean() + 0.5 * np.mean(altered), places=9)
+        gains = scores.held_out_gains(folds[1], y)
+        self.assertAlmostEqual(t["T2"]["filter_gain"], gains[0, "T2"])
+
+    def test_one_tool_in_two_roles_counts_once(self):
+        folds, y, wear = self.arm()
+        twice = {**folds, 2: [{("T0", "natural"): dict(folds[0][0]["T0", "natural"], mu=folds[0][0]["T0", "natural"]["mu"] + 1)}]}
+        a, b = analysis.measures(folds, y, wear), analysis.measures(twice, y, wear)
+        self.assertEqual(len(b), 4)
+        self.assertNotEqual(a["T0"]["mae_s"], b["T0"]["mae_s"])
+        self.assertEqual(a["T1"], b["T1"])
+
+    def test_screens(self):
+        base = {u: dict(mae_s=500.0, interval_score_s=2000.0, near_over_s=100.0, outage_mae_s=600.0, outage_rise_s=100.0) for u in "abc"}
+        change = lambda **k: {u: dict(r, **k) for u, r in base.items()}  # noqa: E731
+        self.assertEqual(analysis.screen(change(mae_s=484.0), base), dict(accuracy=True, robustness=False, flags=[]))
+        self.assertEqual(analysis.screen(change(outage_rise_s=94.0, near_over_s=106.0), base), dict(accuracy=False, robustness=True, flags=["near_over_s +6.0%"]))
+        small = change(outage_rise_s=10.0, outage_mae_s=510.0)
+        self.assertTrue(analysis.screen(change(outage_rise_s=2.0, outage_mae_s=499.0), small)["robustness"])
+        self.assertFalse(analysis.screen(change(outage_rise_s=5.0, outage_mae_s=505.0), small)["robustness"])
+        self.assertEqual(len(analysis.screen(change(mae_s=511.0, interval_score_s=2041.0), base)["flags"]), 2)
+
+    def test_sixteen_cells(self):
+        folds, y, wear = self.arm()
+        t = analysis.measures(folds, y, wear)
+        cells = {n: {u: {k: v - 30 * bits[0] for k, v in r.items()} for u, r in t.items()} for bits, n in factorial.CELLS.items()}
+        e = analysis.factors(cells)
+        self.assertAlmostEqual(e["mae_s"]["A"]["mean"], -30, places=9)
+        self.assertAlmostEqual(e["criterion"]["D"]["mean"], 0, places=9)
+        final = analysis.finalists(cells)
+        self.assertEqual((final[0], final[-1]), ("full", "f0000"))
 
 
 if __name__ == "__main__":
