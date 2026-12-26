@@ -1,0 +1,17 @@
+# The integrated model in the words of the V3 handbook (11, "Run manifest example"). `experiments.registry` maps every name to the code and
+# refuses names it does not know.
+model: v3.full
+encoder: E1
+adapter: stochastic_mean
+graph_layers: 2
+gain: vector
+generator: neural_adjacent
+emission: affine_coupling
+susceptibility: quadrature9
+trajectory: jump_diffusion
+decoder: spline16x2
+state_routing: posterior_corrected
+branch_routing: excluded_tool
+endpoint: prospective_absolute
+external_filter: none
+seeds: [0, 1, 2]

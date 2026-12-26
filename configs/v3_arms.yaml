@@ -1,0 +1,116 @@
+# Registered V3 arms (V3 handbook 12). Each names its experiment, one parent and one change; everything else is inherited from `full`, the model
+# of configs/v3.full.yaml. Crosses and the sixteen factorial cells are generated in v3/training/arms.py from the lists at the end.
+# set: switches of the model (v3.models.mdrul.Settings); how: of its training (v3.training.plan.How); weights: of its losses; plan: of P1 to P3.
+# wave: 1 decides the main questions; 2 the mechanisms; 3 sensitivity and audits. No arm is dropped: a wave only sets the order.
+arms:
+  full: {id: "N0", wave: 1, change: "the integrated model"}
+
+  # ---- N0 reference configurations
+  strict: {id: "N0", wave: 1, change: "neural only: no physical forecast in inputs, losses, teachers or checkpoints", set: {anchored: false}}
+  strict_no_time: {id: "N0", wave: 2, parent: strict, change: "strict, without speed and age-like state inputs", set: {anchored: false, without: "speed+quality"}}
+  strict_no_descriptors: {id: "N0", wave: 2, parent: strict, change: "strict, without force descriptors", set: {anchored: false}, role: {inputs: embeddings}}
+
+  # ---- N1 encoders
+  e0: {id: "N1", wave: 1, change: "frozen features", how: {encoder: E0}}
+  e1_last: {id: "N1", wave: 2, change: "last layer in place of the learned mixture", how: {mix: false}}
+  e1_high: {id: "N1", wave: 2, change: "ranks 16/8/8", how: {ranks: high}}
+  e2: {id: "N1", wave: 2, change: "last blocks opened", how: {encoder: E2}}
+  e1_no_force: {id: "N1", wave: 2, change: "force encoder not adapted", how: {adapted: [image]}}
+  e1_no_image: {id: "N1", wave: 2, change: "image encoder not adapted", how: {adapted: [force]}}
+
+  # ---- N2 representation
+  s_deterministic: {id: "N2", wave: 2, change: "deterministic residual adapter", set: {adapter: deterministic}}
+  s_private: {id: "N2", wave: 2, change: "only private parts stochastic", set: {adapter: private}}
+  s_linear: {id: "N2", wave: 3, change: "the audited linear factors", set: {adapter: linear}}
+  p_no_cross: {id: "N2", wave: 2, change: "without leave-one-family-out reconstruction", how: {extras: [joint, divergence]}}
+  p_no_joint: {id: "N2", wave: 3, change: "without the joint forecast of three futures", how: {extras: [cross, divergence]}}
+  p_diagonal: {id: "N2", wave: 2, change: "diagonal covariance of the forecast futures", how: {diagonal: true}}
+  p_learned_gap: {id: "N2", wave: 2, change: "learned code of the time gap", how: {learned_gap: true}}
+
+  # ---- N3 graph
+  g_none: {id: "N3", wave: 1, change: "without the concept graph", set: {graph: none}}
+  g_static: {id: "N3", wave: 2, change: "static edges", set: {graph: static}}
+  g_full: {id: "N3", wave: 2, change: "every edge allowed", set: {graph: full}}
+  g_random: {id: "N3", wave: 2, change: "random edges, as many as admissible", set: {graph: random}}
+  g_task_only: {id: "N3", wave: 3, change: "the graph never reaches the observation", set: {graph_fresh: false}}
+
+  # ---- N4 usefulness
+  u_none: {id: "N4", wave: 2, change: "without predicted usefulness", set: {utility: none}}
+  u_point: {id: "N4", wave: 2, change: "point value", set: {utility: point}}
+  u_sign: {id: "N4", wave: 2, change: "separate sign", set: {utility: sign}}
+  u_quantile: {id: "N4", wave: 2, change: "nineteen quantiles", set: {utility: quantile}}
+  u_no_interactions: {id: "N4", wave: 2, change: "without interactions", set: {interactions: false}}
+  u_one: {id: "N4", wave: 2, change: "one scheduled forecast in place of three", set: {opportunities: 1}}
+  u_hard: {id: "N4", wave: 2, change: "content-aware selection", set: {rejection: hard}}
+  u_blind: {id: "N4", wave: 2, change: "blind withholding", set: {rejection: blind}}
+  u_student_inputs: {id: "N4", wave: 3, change: "usefulness learns from this network's own numbers", how: {value_inputs: student}}
+
+  # ---- N5 dynamics outside the cross
+  d_full_gaussian: {id: "N5", wave: 3, change: "Gaussian emission with full covariance", set: {emission: full}}
+
+  # ---- N6 susceptibility outside the cross
+  z_fixed: {id: "N6", wave: 2, change: "one speed", set: {susceptibility: fixed}}
+
+  # ---- N8 experts outside the cross
+  x_free_nodes: {id: "N8", wave: 2, change: "state weights without speed nodes", set: {state_routing: direct}}
+  x_features: {id: "N8", wave: 2, change: "one trunk with four last layers (the legacy arrangement)", set: {sharing: features}}
+
+  # ---- N9 branches. The structural law has no place where the endpoint is fitted afterwards (Nonastreda): the combinations with S are
+  # registered as not eligible there and run where the endpoint is a wear threshold.
+  b_neural: {id: "N9", wave: 1, change: "neural branch alone", set: {branches: N}}
+  b_physical: {id: "N9", wave: 2, change: "physical branch alone", set: {branches: P}}
+  b_equal: {id: "N9", wave: 2, change: "equal weights", set: {branch_routing: equal}}
+  b_constant: {id: "N9", wave: 2, change: "constant learned weights", set: {branch_routing: constant}}
+  b_latent: {id: "N9", wave: 3, change: "the router reads the trunk; two tools kept from every stage", set: {branch_routing: latent}}
+  b_uniform_teachers: {id: "N9", wave: 3, change: "teachers route with equal weights in place of routers with teachers of their own", how: {teacher_router: uniform}}
+
+  # ---- N10 outside the cross
+  c_no_moments_strong: {id: "N10", wave: 3, change: "moment penalty 0.3", weights: {moments: 0.3}}
+
+  # ---- N12 loss weights
+  w_gradnorm: {id: "N12", wave: 2, change: "GradNorm", how: {combine: gradnorm}}
+  w_project: {id: "N12", wave: 2, change: "projected conflicting gradients", how: {combine: project}}
+
+  # ---- distribution challenge F0 to F7 (F1 is the factorial cell without splines; F3 is the arm `full` of V2.1; F7 is `full`)
+  f0_single: {id: "F0", wave: 2, change: "one lognormal", set: {decoder: single}}
+  f1_lognormal: {id: "F1", wave: 1, change: "posterior mixture of lognormals", set: {decoder: lognormal}}
+  f2_mdn: {id: "F2", wave: 2, change: "free mixture of four lognormals", set: {decoder: mdn}}
+  f5_hazard: {id: "F5", wave: 2, change: "hazard in continuous time", set: {decoder: hazard}}
+
+  # ---- endpoint
+  a_verified: {id: "A01", wave: 2, change: "survival up to now taken as verified: no law of past endpoints", set: {endpoint: verified}}
+
+  # ---- scaling
+  m_64: {id: "scaling", wave: 3, change: "trunk 64 wide", set: {trunk_width: 64}}
+  m_128_3: {id: "scaling", wave: 3, change: "three residual blocks", set: {trunk_depth: 3}}
+  m_256_4: {id: "scaling", wave: 3, change: "trunk 256 wide with four blocks", set: {trunk_width: 256, trunk_depth: 4}}
+  m_linear: {id: "scaling", wave: 3, change: "linear trunk with as many weights", set: {trunk: linear}}
+  m_mlp: {id: "scaling", wave: 3, change: "plain hidden layer with as many weights", set: {trunk: mlp}}
+  m_shuffled: {id: "scaling", wave: 3, change: "memories of other forecasts", set: {memory: shuffled}}
+
+  # ---- contribution audits: a part keeps its start
+  k_adapters: {id: "audit", wave: 3, change: "adapters never learn", how: {frozen: [ref.adapters, ref.factors]}}
+  k_graph: {id: "audit", wave: 3, change: "graph never learns", how: {frozen: [graph]}}
+  k_memory: {id: "audit", wave: 3, change: "gain and memory update never learn", how: {frozen: [memory]}}
+  k_adjust: {id: "audit", wave: 3, change: "learned rates never learn", how: {frozen: [adjust]}}
+  k_emission: {id: "audit", wave: 3, change: "coupling emission never learns", how: {frozen: [emission]}}
+  k_trunk: {id: "audit", wave: 3, change: "trunk never learns", how: {frozen: [trunk]}}
+  k_routing: {id: "audit", wave: 3, change: "state routing never learns", how: {frozen: [routing]}}
+  k_utility: {id: "audit", wave: 3, change: "usefulness never learns", how: {frozen: [utility, ref.gates.value]}}
+  k_no_pretraining: {id: "audit", wave: 2, change: "without P1 to P3", plan: {stages: []}}
+
+# Each block crosses its axes; a cell equal to `full` is not repeated.
+crosses:
+  - {id: "N3", wave: 2, name: "q_{dropped}", change: "without the {dropped} query", axes: {set.dropped: [shared, complementary, change, conflict]}}
+  - {id: "N5", wave: 2, name: "d_{generator}_{emission}", change: "{generator} generator, {emission} emission",
+     axes: {set.generator: [fixed, tied, state, skip], set.emission: [gaussian, coupled]}}
+  - {id: "N6", wave: 2, name: "z_{susceptibility}_{latent}_{proposal}", change: "{susceptibility} susceptibility of width {latent}, {proposal} proposal",
+     axes: {set.susceptibility: [gaussian, flow], set.latent: [1, 2, 4, 8], set.proposal: [learned, prior]}}
+  - {id: "N7", wave: 2, name: "t_{trajectory}_{locations}", change: "{trajectory} wear paths, locations {locations}",
+     axes: {how.trajectory: [deterministic, diffusion, jumps, full, ar, flow], how.locations: [true, false]}}
+  - {id: "N8", wave: 2, name: "x_{sharing}_{state_routing}", change: "{sharing} experts, {state_routing} state weights",
+     axes: {set.sharing: [shared, shared_state, four], set.state_routing: [posterior, corrected, free]}}
+  - {id: "N10", wave: 2, name: "c_{gain}_{revision}_{moments}", change: "{gain} gain, revision {revision}, moments {moments}",
+     axes: {set.gain: [unit, scalar, vector], "weights.revision+weights.moments": [[0.0, 0.0], [0.1, 0.0], [0.0, 0.1]]}}
+  - {id: "F4", wave: 3, name: "f4_{bins}x{layers}_{base}", change: "spline with {bins} bins, {layers} layers, {base} base",
+     axes: {set.bins: [8, 16, 32], set.layers: [2, 4], set.base: [normal, t5]}}
