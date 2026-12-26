@@ -41,3 +41,64 @@ have been used for development since WP05, see `EXPOSURE.md`).
 **What else this shows.** The age-only lifetime distribution has the best likelihood of all (8.310) although its point error
 is a third larger than the ridge's. A model has to beat both: the ridge on error and the lifetime distribution on likelihood.
 Coverage of `ridge/seconds` is 0.82 for a nominal 0.90.
+
+## V21-F0 Pilot: the complete course on real recordings
+
+- **Handbook:** 11.3 step 6, 17 (first integrated milestone).
+- **Run:** arm `full`, seed 0, outer fold 0, four rotations. Registered 2026-12-26 before its forecasts were scored.
+- **Checks:** every stage ends with finite losses and an accepted epoch; time and memory per stage; the trace of handbook 17
+  (duplicate report, missing force, delayed inspection, no new observation) on the monitor tool. Its four roles are also part
+  of V21-F1, so nothing is chosen from their scores. A code change after this point starts a new code folder and is recorded.
+
+## V21-F1 Factorial screening (all 16 cells)
+
+- **Handbook:** 12.1 to 12.4, 12.6. **Registered** 2026-12-26, before any V2.1 network forecast was scored.
+- **Arms:** `full` and `f0000` to `f1110` of `configs/v21_arms.yaml`. A: ridge against age-only start. B: wear progression and
+  shared speed against levels only. C: predicted usefulness and withheld-evidence revision against integrity and novelty.
+  D: time-band adjustment against none.
+- **Roles:** 10 outer folds x 4 rotations, seed 0, 40 trainings per cell. Outer test tools are not touched.
+- **Views:** the nine monitor views, WP05's 16 views, and the severity curves (6 force, 4 photo).
+- **Controls on the same queries:** `ridge/seconds`, `ridge/mean`, `age/lifetime`, `age/seconds` (V21-B0), the earlier
+  `m4_repaired`, `m4_latest`, `wp09_A1`; each raw and with `filter_existing_m3` whose gain never comes from the tool scored.
+- **Unit and order:** each tool is validation tool in several roles; its errors are averaged first, then tools count equally.
+- **Primary measure of each factor:**
+  A: undamaged MAE of the mean and CRPS. B: error of the next same-position wear reading and early-life NLL (first third of
+  the queries). C: NLL over the outage views and the 90th percentile of absolute endpoint revisions between queries without
+  new measurements, against the revision at informative inspections. D: mean positive error in the last 600 s and the Brier
+  score at 300 s.
+- **Contrasts:** main effect = mean over the eight one-bit pairs of the per-tool difference; two-way interactions as defined in
+  12.4. 2,000 paired tool resamples, seed 0. All intervals are descriptive.
+- **Screens (12.3), fixed now:** accuracy module, 3% lower equal-tool MAE than its parent; robustness module, 5% lower
+  increase from undamaged to outage (if that increase is below 15 s, an absolute gain of 10 s in outage MAE). Flags: natural
+  MAE or 90% interval score more than 2% worse, positive error in the last 600 s more than 5% worse.
+- **Claim against simple controls:** accuracy only against the paired ridge under the same processing; likelihood only against
+  `age/lifetime`, which had the best likelihood in V21-B0.
+- **Finalists:** `full` in any case; the cell with the lowest criterion (half undamaged NLL, half mean of the altered monitor
+  views) that raises no flag; `f0000`. A cell that is not promoted stays in the report.
+
+## V21-M Mechanism checks (waves 3 and 4 of `configs/v21_arms.yaml`)
+
+- **Handbook:** 12.5, 12.7, 6.11, 7.9, 8.8 to 8.10, 9.2, 9.3, 9.7, 10.4, 16.5, 16.6. **Registered** 2026-12-26.
+- **Arms:** every arm of waves 3 and 4, each with one change from its named parent; same roles, seed and views as V21-F1.
+- **Reading:** the arm's own intermediate measurement first (rank and retrieval for R-arms, wear error for D- and W-arms,
+  integrity against simulated damage for G-arms, revisions for C- and S-arms), then the held-out forecast, both paired per tool.
+  A mechanism whose intermediate measurement does not improve is reported as unsupported even if the forecast improves.
+- **Order if time is short:** wave 3 before wave 4. An arm that has not run is reported as not run.
+
+## V21-K1 Sequence and tree controls
+
+- **Handbook:** 12.1. **Registered** 2026-12-26, before the controls were trained.
+- **Arms:** GRU (64), causal convolution (3 layers, width 3, 64 channels, dilations 1, 2, 4), causal transformer (2 layers, 64,
+  4 heads, 128), feed-forward single head; each on raw tokens averaged per source and on the aggregated numbers the ridge uses.
+  200 survival trees (depth 3, at least 10 rows and 2 tools per leaf), discrete-time hazard on the same numbers, a network that
+  refines the ridge distribution.
+- **Training:** the same observed-data likelihood, AdamW 3e-4, dropout 0.1, 50 epochs at most, patience 10, same roles, same
+  altered replays with half of the weight, same monitor criterion.
+- **Rule:** the strongest control on the criterion of V21-F1 becomes "strongest same-input control" in every later table.
+
+## V21-L1 How much depends on the fitted endpoint?
+
+- **Handbook:** 2.2.2. **Registered** 2026-12-26.
+- **Arms:** stored forecasts of V21-F1 scored against the released draws, leave-one-position-out fits, isotonic and
+  position-offset wear curves; eligibility recomputed for each, common queries shown as well.
+- **Reading:** does the order of `full`, `f0000`, `ridge/seconds` and `age/lifetime` survive? No arm is chosen from this.

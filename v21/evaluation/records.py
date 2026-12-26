@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 
+import data.source  # noqa: F401
 import numpy as np
 import torch
 from wp05.pilot import suites

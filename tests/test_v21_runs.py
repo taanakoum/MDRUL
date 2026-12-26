@@ -1,4 +1,5 @@
 """Registered arms and the runner (handbook 12.4, 15.1): one change per arm, resumable jobs, forecasts without outcomes."""
+import ast
 import json
 import tempfile
 import unittest
@@ -172,6 +173,20 @@ class Runner(Short):
         c.run()
         self.assertFalse(bool(c.net.filtering))
         self.assertEqual(list(c.keys), ["P3", "P4", "P7", "P8a", "P8b", "P9b"])
+
+
+class Standalone(unittest.TestCase):
+    def test_every_module_finds_the_vendor_code_by_itself(self):
+        """The runner once failed outside the tests, which had set the path to the vendor code before it."""
+        late = []
+        for path in sorted(store.ROOT.glob("v21/**/*.py")):
+            ready = False
+            for node in ast.parse(path.read_text(encoding="utf8")).body:
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+                ready |= "data.source" in names
+                if any(n.startswith("wp0") for n in names) and not ready:
+                    late.append(path.name)
+        self.assertEqual(sorted(set(late)), [])
 
 
 class Sharing(Short):

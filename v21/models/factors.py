@@ -1,10 +1,9 @@
 """Frozen features to 64-wide tokens, then shared, private and context parts (handbook 4.4, 4.5, 5.4)."""
+import data.source  # noqa: F401
 import torch
 from torch import nn
 from torch.nn import functional as F
 from wp04.adapters import CoordinateScale, TokenAdapters
-
-from data.release import ROOT  # noqa: F401  (vendor path is set up on import)
 
 FAMILIES = ("force", "image", "text")
 TOKENS = (16, 9, 4)
