@@ -52,9 +52,30 @@ def views():
     return out
 
 
+class Familiar:
+    """How unusual an observation is for the fit tools: Mahalanobis distance per dimension with a covariance shrunk by Ledoit
+    and Wolf's rule, each tool counting once (handbook 14). 1 is typical; NaN without a fresh measurement."""
+
+    def __init__(self, course):
+        from sklearn.covariance import ledoit_wolf
+
+        by_tool = []
+        for u in course.role.fit:
+            _, o = course.predictions([course.role.item(u)])
+            by_tool.append(o["v"][o["now"]["any"]].double().numpy())
+        self.center = np.mean([v.mean(0) for v in by_tool], 0)
+        n = min(map(len, by_tool))
+        even = np.concatenate([v[np.linspace(0, len(v) - 1, n).round().astype(int)] for v in by_tool]) - self.center
+        self.inverse = np.linalg.inv(ledoit_wolf(even, assume_centered=True)[0])
+
+    def __call__(self, v, fresh):
+        d = v.double().numpy() - self.center
+        return np.where(fresh.numpy(), np.sqrt(np.einsum("...i,ij,...j->...", d, self.inverse, d) / d.shape[-1]), np.nan)
+
+
 def forecasts(course, tools, specs):
     """{(tool, view): record} of tools whose outcomes the role does not hold."""
-    rows = {}
+    rows, familiar = {}, Familiar(course)
     for u in tools:
         for name, spec in specs.items():
             i = course.role.item(u, spec, whole=True)
@@ -64,7 +85,8 @@ def forecasts(course, tools, specs):
             s, r = o["state"], o["read"]
             more = dict(gamma=s["gamma"], node=s["node"], prior=o["prior"], integrity=r["r"], weight=r["w"], used=o["used"], state_wear=o["state_wear"], base_log_a=x["base"]["log_a"],
                         base_m=x["base"]["m"], base_s=x["base"]["s"], pattern=o["now"]["pattern"], block=x["b"]["block"], new=x["b"]["latest"] > x["b"]["last_query"][..., None],
-                        speed_mean=s["speed_mean"], speed_var=s["speed_var"], correction=o["correction"], gate=o["gate"])
+                        speed_mean=s["speed_mean"], speed_var=s["speed_var"], correction=o["correction"], gate=o["gate"],
+                        quality=x["b"]["direct_quality"], distance=familiar(o["v"], o["now"]["any"]))
             if o["wear"] is not None:
                 more.update({k: o["wear"][k] for k in ("wear", "prior_wear", "mean_rate", "rate_sd")})
             if course.valued:

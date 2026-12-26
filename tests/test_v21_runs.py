@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from dataclasses import fields, replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import data.source  # noqa: F401
@@ -114,6 +115,7 @@ class Runner(Short):
             self.assertTrue(np.isfinite(records.lifetime(r).mean().numpy()).all() and r["gamma"].shape[1] == 4)
             self.assertEqual((r["new"].dtype, r["new"].shape), (np.dtype(bool), (len(r["events"]), 3)))
             self.assertTrue((r["new"][:, 0] == (r["pattern"] % 2 == 1)).all())  # force arrives with its own pass end
+            self.assertTrue((np.isfinite(r["distance"]) == (r["pattern"] > 0)).all() and (r["distance"][r["pattern"] > 0] > 0).all())
             done = json.loads((out / "done.json").read_text())
             self.assertEqual(done["keys"].keys(), head["keys"].keys())
             with mock.patch.object(stages, "Course", side_effect=AssertionError("finished jobs are not repeated")):
@@ -175,6 +177,24 @@ class Runner(Short):
         c.run()
         self.assertFalse(bool(c.net.filtering))
         self.assertEqual(list(c.keys), ["P3", "P4", "P7", "P8a", "P8b", "P9b"])
+
+
+class Distance(unittest.TestCase):
+    def test_typical_is_one_and_far_is_far(self):
+        rng, mix = np.random.default_rng(0), np.random.default_rng(1).normal(size=(16, 16))
+        rows = {u: torch.from_numpy(rng.normal(size=(n, 16)) @ mix + 3) for u, n in (("A", 400), ("B", 300), ("C", 900))}
+
+        def predictions(items):
+            v = rows[items[0]]
+            return None, dict(v=v, now=dict(any=torch.ones(len(v), dtype=torch.bool)))
+        course = SimpleNamespace(role=SimpleNamespace(fit=tuple(rows), item=lambda u: u), predictions=predictions)
+        far = runs.Familiar(course)
+        new = torch.from_numpy(rng.normal(size=(2000, 16)) @ mix + 3)
+        d = far(new, torch.ones(2000, dtype=torch.bool))
+        self.assertAlmostEqual(float((d**2).mean()), float(np.trace(far.inverse @ mix.T @ mix) / 16), delta=0.03)  # shrinking keeps it below one
+        self.assertTrue(0.7 < float((d**2).mean()) <= 1.03)
+        self.assertGreater(far(new[:1] + torch.from_numpy(5 * mix[0]), torch.ones(1, dtype=torch.bool))[0], d.max() * 0.9)
+        self.assertTrue(np.isnan(far(new[:2], torch.tensor([True, False]))[1]))
 
 
 class Standalone(unittest.TestCase):
