@@ -29,6 +29,8 @@ def prepared(rows):
     number of steps for one forecast as for thousands."""
     alike, out = {}, dict(rows)
     for key, r in rows.items():
+        if "quantiles_s" in r:  # written with the forecast
+            continue
         parts = tuple(k for k in ("log_weight", "mu", "sd", "eta", "log_hazard", "age_mu", "age_sd", "tau_s") if k in r)
         alike.setdefault((parts, *(r[k].shape[1:] for k in parts), tuple(np.ravel(r.get("edges", ())))), []).append(key)
     for (parts, *_), names in alike.items():

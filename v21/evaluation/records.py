@@ -113,6 +113,9 @@ class Remaining(Integrated):
 
 def lifetime(r):
     t = lambda k: torch.from_numpy(np.asarray(r[k], float))  # noqa: E731
+    if "n_tail" in r:  # a forecast of V3
+        from v3.evaluation.records import law
+        return law(r)
     if "age_mu" in r:
         return Remaining(t("age_mu"), t("age_sd"), t("tau_s"))
     if "log_hazard" in r:
