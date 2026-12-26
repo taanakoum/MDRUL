@@ -194,3 +194,21 @@ Coverage of `ridge/seconds` is 0.82 for a nominal 0.90.
 - **Policies:** none, all, every fourth pass, interval width, risk between 0.5/c and 1/c, expected value. Bound: replacement at
   the last pass before the end without any photo.
 - **Validation:** log score of the predicted wear class against its frequency; predicted against realized change of the 300 s risk.
+
+## V21-X1 MATWI: does the design hold on a second dataset, and do known cutting conditions help?
+
+- **Handbook:** 2.2.6, 2.3, 4.2, 7.2, 13. **Registered** 2026-12-26, before any MATWI network was trained and before any MATWI score.
+- **Endpoint:** end of the recording (`end_of_recorded_cutting_v1`), an administrative end and not a failure. No maintenance claim follows
+  from it. MATWI is trained and scored apart from Nonastreda and never averaged with it.
+- **Roles:** the five released outer folds, their four inner folds, WP09's own choice of the monitor tool. Inner roles only, seed 0. Set17
+  is one unit.
+- **Arms:** `full`; `f0000`; `cut` (one change: the 8.192 s window ends with the last cutting block); `settings` (one change: speed, feed
+  and depth are read); `cut_settings`; `l_none`; `wear200` (endpoint: first reading of at least 200 um, interval or censored). Controls on
+  the same roles and views: the seven physical baselines of V21-B0, for both windows.
+- **Views:** the nine monitor views, WP05's 16 views, the severity curves.
+- **Primary measures:** undamaged NLL and MAE of the mean for `cut` and `settings` against `full`; error of the next wear reading; rank of the
+  fitted speed of a tool against its measured wear rate, with and without settings.
+- **Screens and intervals:** as in V21-F1, over 17 tools.
+- **Reading fixed now:** `settings` is supported only if it lowers NLL on tools whose settings lie inside the range of the fit tools as well.
+  With 8 or 9 fit tools and three settings that vary together with the material, a gain is an association, not an effect of speed or feed.
+- `wear200` is scored by the likelihood of its intervals and censored ends, never by an absolute error.
