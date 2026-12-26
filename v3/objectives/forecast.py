@@ -174,15 +174,15 @@ def filtered(net, b, z, now, memory, who, start):
     """The sequence likelihood of the learned dynamics while memories, context and expected wear are held at stored values.
 
     Fit streams end before the endpoint, which is verified afterwards, so training conditions on survival and keeps its probability in
-    the score (handbook 7). memory: slow (after the previous event), faded (before this one), context, common, gamma, all as they stood
-    before each event. Returns the log evidence of every event [S, L], the last log mass and the generators [S, L, D, 8, 8]."""
+    the score (handbook 7). memory: slow (after the last news), faded (before this event), context, common, gamma, all as they stood
+    before each event; after_...: the same after the last one. who: one row per stream; start: its log mass [S, D, 8]. Returns the log evidence of every event [S, L], the last log mass and the generators [S, L, D, 8, 8]."""
     from v3.dynamics.neural_generator import build, kernel, rates
 
     s, r = net.settings, net.ref
     n, length = b["valid"].shape
-    speed, shift = who["speed"][:, None].expand(-1, length, -1), who["shift"][:, None]
+    speed, shift = who["speed"].expand(-1, length, -1), who["shift"]
     g = net.adjust(memory["slow"], memory["context"], memory["common"] / net.facts["wear_sd"], speed, memory["gamma"])
-    q = build(rates(r.generator.alpha, r.generator.beta, torch.zeros(3, dtype=torch.float64), speed, g + shift), tuple(r.design.phases),
+    q = build(rates(r.generator.alpha, r.generator.beta, r.governed(b["regime"])[0], speed, g + shift), tuple(r.design.phases),
               net.adjust.skip if s.generator == "skip" else None)
     moving = b["valid"] & (b["gap"] > 0)
     k = torch.eye(q.shape[-1], dtype=torch.float64).expand(q.shape).clone()
@@ -197,15 +197,19 @@ def filtered(net, b, z, now, memory, who, start):
         on = b["valid"][:, i]
         log_w = torch.where(on[:, None, None], after, log_w)
         rows.append(torch.where(on, survive + evidence, 0.0))
-    return torch.stack(rows, 1), log_w, dict(generator=q, adjust=g)
+    # what follows the last event is governed by the memory that this event left
+    at = torch.arange(n), b["valid"].sum(1) - 1
+    g_after = net.adjust(memory["after_slow"], memory["after_context"], memory["after_common"] / net.facts["wear_sd"], who["speed"], memory["after_gamma"])
+    tail = build(rates(r.generator.alpha, r.generator.beta, r.governed(b["regime"])[0][at][:, None], who["speed"], g_after + shift), tuple(r.design.phases),
+                 net.adjust.skip if s.generator == "skip" else None)[:, 0]
+    return torch.stack(rows, 1), log_w, dict(generator=q, adjust=g, tail=tail)
 
 
 def sequence(net, b, evidence, last, extra, end, n_fit, only=None):
     """L5 with the learned dynamics: length-normalized likelihood and endpoint, the weak priors of V2.1, 0.001 of the mean squared rate
     adjustment and 0.001 of the mean squared log scale of the couplings."""
     n = b["valid"].sum(1)
-    q = extra["generator"][torch.arange(len(n)), n - 1]
-    each = -(evidence.sum(1) / n + endpoint_tail(last, q, end))
+    each = -(evidence.sum(1) / n + endpoint_tail(last, extra["tail"], end))
     data = each.mean() if only is None else each[only].mean() if only.any() else None
     if data is None:
         return None, {}

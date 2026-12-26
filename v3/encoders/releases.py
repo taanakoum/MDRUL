@@ -1,16 +1,18 @@
 """Which stored recording, photo or clause every event of a stream carries, and the cached state of the frozen blocks for it.
 
 A stream holds references into the feature caches, so a release is recognized by the place of its data in memory. A cache entry is
-keyed by kind, bank, encoder revision, transform and code version; it depends on no fold, because everything before the trained
-blocks is frozen and nothing in it is fitted.
+keyed by kind, bank, encoder revision, checksums of its weights, checksum of the content of every release, transform and code version; it
+depends on no fold, because everything before the trained blocks is frozen and nothing in it is fitted.
 
   python -B -m v3.encoders.releases force-clean image-clean text      computes the named caches; finished ones are skipped"""
 import hashlib
+import io
 import json
 import os
 import sys
 import time
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -20,8 +22,9 @@ from data.features import encoder, folder, load, raw, rid
 from v3.encoders.adaptive import ForceTail, ImageTail, text_depths
 from v21.data import bank, clauses
 
-VERSION = 1  # of the transforms below
+VERSION = 2  # of the transforms below; 2: content and weights are part of the name
 CHUNKS = 48
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def address(x):
@@ -39,6 +42,16 @@ def banks(kind):
 @lru_cache
 def ids(kind):
     return tuple(clauses.store()) if kind == "text" else tuple(sorted(load(f"{kind}-clean")))
+
+
+@lru_cache
+def contents(kind):
+    """{release: SHA-256 of its raw content} as published; both computations below check the content they read against it."""
+    if kind == "text":
+        return {i: hashlib.sha256(i.encode()).hexdigest() for i in ids(kind)}
+    what = dict(force="pass_end", image="inspection")[kind]
+    got = {rid(e): e["source_hash"] for v in bank.inputs("nonastreda", "wear110").values() for e in v if e["kind"] == what and e["source_id"]}
+    return {i: got[i] for i in ids(kind)}
 
 
 @lru_cache
@@ -108,8 +121,9 @@ class Store:
     def key(self, kind, name):
         from wp04.encoders import CFG
 
-        facts = dict(kind=kind, bank=name, encoder=CFG[kind], version=VERSION,
-                     rows=hashlib.sha256("\n".join(ids(kind)).encode()).hexdigest())
+        weights = json.loads((ROOT / "manifest.json").read_bytes())["encoders"][kind]["files"]  # `data.features.encoder` checks the files against these
+        facts = dict(kind=kind, bank=name, encoder=CFG[kind], weights=weights, version=VERSION,
+                     rows=hashlib.sha256("\n".join(f"{i} {h}" for i, h in contents(kind).items()).encode()).hexdigest())
         return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()[:16], facts
 
     def arrays(self, kind, name):
@@ -157,7 +171,10 @@ class Store:
 
         net, rows = self.backbone("image"), {rid(e): e for e in bank.photos()}
         for i in only:
-            with Image.open(raw() / rows[i]["source_id"]) as im:
+            data = (raw() / rows[i]["source_id"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != rows[i]["source_hash"]:
+                raise ValueError(f"{i}: the photo differs from the release")
+            with Image.open(io.BytesIO(data)) as im:
                 _, what, *level = name.split("-")
                 im = im.convert("RGB")
                 if what == "mild":

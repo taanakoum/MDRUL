@@ -2,9 +2,11 @@
 import math
 import unittest
 
+import data.source  # noqa: F401
 import numpy as np
 import torch
 from scipy import stats
+from wp05.replay import Event, View
 
 from objectives.survival import CENSORED, EXACT, INTERVAL, NONE
 from tests import test_v3_model as made
@@ -12,6 +14,7 @@ from v3.distributions.law import Lognormal, Mixture
 from v3.dynamics import filtering
 from v3.models import routing
 from v3.objectives import forecast
+from v3.training.course import Course
 from v21.data import streams
 
 D = torch.float64
@@ -138,9 +141,9 @@ class StoredMemories(made.Setup):
         for s in ([streams.cut(self.s["T103"], 12)], [streams.cut(self.s["T103"], 9), streams.cut(self.s["T101"], 14)]):
             x, o = self.go(s, net)
             now, who = net.ref.direct(x), net.people(len(s))
-            memory = {k: o[f"b_{k}"] for k in ("slow", "faded", "context", "common", "gamma")}
+            memory = Course.remembered(o, x)
             with torch.no_grad():
-                evidence, last, extra = forecast.filtered(net, x, o["z"], now, memory, who, filtering.start(who["log_weight"]))
+                evidence, last, extra = forecast.filtered(net, x, o["z"], now, memory, who, filtering.start(who["log_weight"][:, 0]))
             n = x["valid"].sum(1)
             rows = torch.arange(len(s))
             # the rate network works in float32, whose last digit depends on the shape of a batch
@@ -152,17 +155,30 @@ class StoredMemories(made.Setup):
             self.assertFalse(evidence[~x["valid"]].any())
             self.same(extra["generator"][x["valid"]], o["generator"][x["valid"]], 1e-6)
 
+    def test_what_follows_the_last_event_reads_the_memory_it_left(self):
+        """Found on 27 December 2026: the endpoint was scored with the rates that had held before the last event."""
+        net = made.model(endpoint="verified")
+        events = self.w.events["T103"][:12]
+        later = Event("later", events[-1].op, events[-1].time + 150.0, query=False)
+        make = lambda e: streams.stream(e, View("physical"), self.a, self.w.texts)  # noqa: E731
+        (x, o), (_, more) = self.go(make(events), net), self.go(make([*events, later]), net)
+        who = net.people(1)
+        with torch.no_grad():
+            extra = forecast.filtered(net, x, o["z"], net.ref.direct(x), Course.remembered(o, x), who, filtering.start(who["log_weight"][:, 0]))[2]
+        self.same(extra["tail"][0], more["generator"][0, -1], 1e-6)
+        self.assertGreater(float((extra["tail"][0] - extra["generator"][0, -1]).abs().max()), 1e-6)
+
     def test_sequence_adds_the_endpoint_and_learns_only_the_dynamics(self):
         net = made.model(endpoint="verified")
         x, o = self.go([streams.cut(self.s["T103"], 12)], net)
-        memory = {k: o[f"b_{k}"] for k in ("slow", "faded", "context", "common", "gamma")}
+        memory = Course.remembered(o, x)
         who, now = net.people(1), net.ref.direct(x)
         parts = {}
         for kind, gap in ((NONE, 0.0), (EXACT, 200.0), (CENSORED, 200.0), (INTERVAL, 0.0)):
             end = dict(kind=torch.tensor([kind]), gap=torch.tensor([gap], dtype=D), lower=torch.tensor([gap if kind == CENSORED else 100.0], dtype=D),
                        upper=torch.tensor([300.0], dtype=D))
             net.zero_grad(set_to_none=True)
-            evidence, last, extra = forecast.filtered(net, x, o["z"], now, memory, net.people(1), filtering.start(who["log_weight"]))
+            evidence, last, extra = forecast.filtered(net, x, o["z"], now, memory, net.people(1), filtering.start(who["log_weight"][:, 0]))
             value, record = forecast.sequence(net, x, evidence, last, extra, end, 7)
             value.backward()
             parts[kind] = record["sequence"] + float(evidence.sum()) / 12
@@ -170,7 +186,7 @@ class StoredMemories(made.Setup):
             self.assertLessEqual(touched, {"adjust", "emission", "generator", "grid"})
             self.assertTrue({"adjust", "emission", "generator"} <= touched, touched)
         self.assertAlmostEqual(parts[NONE], 0.0, 9)
-        w, q = last.exp()[0], extra["generator"][0, 11]
+        w, q = last.exp()[0], extra["tail"][0]
         alive = sum(float((w[d, :-1] @ torch.linalg.matrix_exp(q[d, :-1, :-1] * 2.0)).sum()) for d in range(9))
         self.assertAlmostEqual(-parts[CENSORED], math.log(alive), 6)
 

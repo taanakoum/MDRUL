@@ -1,6 +1,7 @@
 """The integrated V3 model: causality, padding, clock-only packets, one step for forecasts and replays, gradient ownership."""
 import unittest
 
+import data.source  # noqa: F401
 import numpy as np
 import torch
 from wp05.replay import Event, View
@@ -136,6 +137,8 @@ class Kinds(Setup):
                 dict(adapter="private", graph="static", utility="point", gain="scalar", generator="tied", emission="full", decoder="mdn"),
                 dict(graph="full", utility="sign", rejection="hard", generator="skip", sharing="shared_state", state_routing="free"),
                 dict(graph="random", utility="quantile", rejection="blind", susceptibility="fixed", sharing="shared", state_routing="direct"),
+                dict(susceptibility="flow", latent=2, draws=5, judged_by="three", decoder="hazard", trunk="mlp"),
+                dict(susceptibility="gaussian", latent=4, proposal="prior", draws=5, decoder="single", dropped="conflict"),
                 dict(sharing="features", anchored=False, endpoint="verified", base="t5", bins=8, layers=4, trunk_width=64, without="wear+quality"))
         for k in arms:
             with self.subTest(**k):
@@ -177,8 +180,7 @@ class Replays(Setup):
             r = self.net.branch(x, o, (True, True, True))
         q = x["query"] & x["valid"]
         for k in STATE:
-            if k != "held":
-                self.same(r["state"][k][q].double(), o["state"][k][q].double(), 1e-5)
+            self.same(r["state"][k][q].double(), o["state"][k][q].double(), 1e-5)
         self.same(r["direct"][q], o["direct"][q], 1e-5)
 
     def compare(self, keep, q, feed=False):

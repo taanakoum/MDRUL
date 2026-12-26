@@ -3,6 +3,7 @@ seed, kind of device, and only the settings that have mattered so far), so arms 
 one role is the teacher of every other role with the same tools, and any change upstream gives new names to everything after it. A stage
 stores only the numbers it changed; the network is put together from the results of its chain. Many computers may work in one folder."""
 import ast
+import copy
 import json
 import os
 import socket
@@ -21,33 +22,35 @@ from v21.training import store
 from v21.training.store import Busy, digest  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
-APART = ("v3/decisions", "v3/uncertainty")  # they read finished forecasts and train nothing here
+# they read finished networks or forecasts, or only say what runs where; no trained number depends on them
+APART = ("v3/decisions", "v3/uncertainty", "v3/evaluation", "v3/training/arms.py", "v3/training/runs.py", "v3/training/tasks.py")
 # the stage at which each setting first has an effect; a test checks that every setting is named exactly once
 FIRST_USE = {
     "P3": dict(settings=("adapter", "reference"), how=("pretrain", "encoder", "ranks", "mix", "adapted", "extras", "learned_gap", "diagonal"), weights=()),
-    "P4": dict(settings=("graph", "graph_layers", "graph_fresh", "gain", "anchored", "without"), how=("altered", "select"),
+    "P4": dict(settings=("dropped", "graph", "graph_layers", "graph_fresh", "gain", "anchored", "without"), how=("altered", "select"),
                weights=("progression", "integrity", "robust", "diversity", "unimodal", "factors", "innovation_first", "divergence")),
     "P5a": dict(settings=(), how=(), weights=()),
     "P5b.0": dict(settings=("susceptibility", "endpoint"), how=(), weights=()),
-    "P5b.1": dict(settings=("generator", "emission", "latent", "proposal", "draws"), how=("refresh",), weights=()),
+    "P5b.1": dict(settings=("generator", "emission", "latent", "proposal", "draws", "shown"), how=("refresh",), weights=()),
     "P5c": dict(settings=(), how=(), weights=()),
     "P6a": dict(settings=(), how=(), weights=()),
     "P6b": dict(settings=(), how=("trajectory", "paths", "locations"), weights=()),
     "P7a": dict(settings=(), how=(), weights=()),
-    "P7b": dict(settings=("decoder", "bins", "layers", "base", "sharing", "state_routing", "trunk_width", "trunk_depth"), how=(), weights=("risk", "routing")),
+    "P7b": dict(settings=("decoder", "bins", "layers", "base", "sharing", "state_routing", "trunk", "trunk_width", "trunk_depth", "memory"), how=(),
+                weights=("risk", "routing")),
     "P7c": dict(settings=("branch_routing", "branches"), how=("teacher_router",), weights=()),
     "P8a": dict(settings=("utility", "interactions", "opportunities", "rejection"), how=("value_inputs", "clip"), weights=()),
-    "P8b": dict(settings=(), how=("combine",), weights=("neural", "moments", "revision")),
+    "P8b": dict(settings=("judged_by",), how=("combine",), weights=("neural", "moments", "revision")),
     "P8c": dict(settings=(), how=(), weights=()),
     "P9a": dict(settings=(), how=(), weights=("classes", "sequence", "state_wear", "order", "path", "innovation")),
     "P9b": dict(settings=(), how=(), weights=()),
     "P9c": dict(settings=(), how=(), weights=())}
-STRUCTURE = ("how.weights", "how.stages", "how.ceilings")  # listed field by field, or already part of the chain
+STRUCTURE = ("how.weights", "how.stages", "how.ceilings", "how.frozen")  # listed field by field, or already part of the chain
 SIDE = "P6b"  # the wear paths branch off the chain here and join it again in P9a: nothing between reads them
-# the stage from which a part of the network holds something learned; before it, every arm keeps its own fresh part
+# the first stage that may change a part of the network; P4 and P5a rewrite readers of numbers whose scale they set
 PART = {"ref.adapters": "P3", "ref.factors": "P3", "encoders": "P3", "ref.generator": "P5a", "ref.emission": "P5a", "ref.grid": "P5b.0", "ref.filtering": "P5b.0",
-        "filtering": "P5b.0", "adjust": "P5b.1", "emission": "P5b.1", "latent": "P5b.1", "personal": "P5b.1", "ref.classes": "P6a", "ref.state_wear": "P6a",
-        "ref.experts": "P7a", "ref.free_gate": "P7a", "trunk": "P7b", "experts": "P7b", "routing": "P7b", "endpoint": "P7b", "router": "P7c", "utility": "P8a",
+        "filtering": "P5b.0", "adjust": "P5b.1", "emission": "P5b.1", "latent": "P5b.1", "personal": "P5b.1", "particles": "P5c", "ref.classes": "P6a", "ref.state_wear": "P5a",
+        "ref.experts": "P4", "ref.free_gate": "P7a", "trunk": "P7b", "experts": "P7b", "routing": "P7b", "endpoint": "P7b", "router": "P7c", "utility": "P8a",
         "valuing": "P8a", "ref.tilt": "never", "ref.prospective": "never"}
 
 
@@ -78,7 +81,7 @@ def ceilings(course, stage):
 def names(course):
     """{stage: name of its result}, following the stages this course runs. Needs only the facts of a course, not its network."""
     role, s, h, places = course.role, course.settings, course.how, course.places
-    chain = digest(dict(code=code(), source=role.source.name, outcomes=store.outcomes(role), fit=role.fit, monitor=course.monitor, held=course.held, seed=course.seed,
+    chain = digest(dict(code=code(), source=role.source.name, outcomes=getattr(role, "outcomes", None) or store.outcomes(role), fit=role.fit, monitor=course.monitor, held=course.held, seed=course.seed,
                         pool=(role.size, role.seed), inputs=role.inputs, families=role.families))
     out = {}
     for stage in SEQUENCE:
@@ -87,6 +90,9 @@ def names(course):
         use = FIRST_USE[stage]
         row = dict(stage=stage, before=chain, settings={k: getattr(s, k) for k in use["settings"]}, how={k: getattr(h, k) for k in use["how"]},
                    weights={k: getattr(h.weights, k) for k in use["weights"]}, lengths=ceilings(course, stage))
+        kept = sorted(f for f in h.frozen if SEQUENCE.index(part(f)) <= SEQUENCE.index(stage))
+        if kept:  # a frozen part matters from the stage on that would have trained it
+            row["frozen"] = kept
         if stage == "P4":  # the first stage that may read the physical forecast
             row["physical"] = (role.kind, role.noise)
         if stage == "P5b.0":  # the reference grid only asks whether speeds differ at all
@@ -104,13 +110,19 @@ def names(course):
 
 
 def part(name):
+    """The first stage that may change this entry, or \"never\"."""
     pieces = name.split(".")
     return PART.get(".".join(pieces[:2])) or PART.get(pieces[0]) or "P4"
 
 
+def same(a, b):
+    """A module's state may also hold plain values, such as the tools its scales were fitted on."""
+    return torch.equal(a, b) if torch.is_tensor(a) else a == b
+
+
 def changes(before, net, stage):
     """The entries of the network that this stage changed. None of them may belong to a part that a later stage starts."""
-    out = {k: v.detach().clone() for k, v in net.state_dict().items() if not torch.equal(v, before[k])}
+    out = {k: copy.deepcopy(v) for k, v in net.state_dict().items() if not same(v, before[k])}
     late = [k for k in out if part(k) == "never" or SEQUENCE.index(part(k)) > SEQUENCE.index(stage)]
     if late:
         raise AssertionError(f"{stage} changed parts of a later stage: {late[:5]}")
@@ -123,10 +135,10 @@ def adopt(net, changed, stage):
     for k, v in changed.items():
         if k not in own:
             raise KeyError(f"this arm has no {k}, which {stage} trained")
-        if own[k].shape != v.shape:
+        if torch.is_tensor(v) and own[k].shape != v.shape:
             raise ValueError(f"{k}: stored {tuple(v.shape)}, needed {tuple(own[k].shape)}")
-        with torch.no_grad():
-            own[k].copy_(v)
+        own[k] = v
+    net.load_state_dict(own)
 
 
 class Lease:
@@ -221,8 +233,6 @@ class Memory:
         return self.data[key]
 
     def save(self, key, data):
-        import copy
-
         self.data[key] = copy.deepcopy(data)
 
     def lock(self, key):

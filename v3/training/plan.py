@@ -50,13 +50,14 @@ class How:
     ceilings: tuple = ()              # (stage, epochs) pairs that replace the table above: smoke tests and fixed budgets
     altered: bool = True
     refresh: int = 5                  # epochs between two readings of the memories that P5b.1 and P5c hold fixed
-    trajectory: str = "full"          # deterministic, diffusion, jumps, full, none
+    trajectory: str = "full"          # deterministic, diffusion, jumps, full, none; ar and flow: a sampler that learns from paths of full
     paths: int = 64
     locations: bool = True            # observed-location supervision of the wear paths
     teacher_router: str = "recursive"  # recursive: the router inside a teacher has teachers of its own; uniform: equal weights there
     combine: str = "sum"              # sum, gradnorm, project
     select: str = "nll"
     value_inputs: str = "teacher"     # teacher: what the excluded network itself saw; student: this network's own numbers
+    frozen: tuple = ()                # parts that keep their start in every stage: what does training them add?
     clip: bool = True                 # training targets of usefulness cut at the 1st and 99th percentile of the fit rows
 
     def ceiling(self, stage):

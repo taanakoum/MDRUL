@@ -7,7 +7,7 @@ import torch
 from torch import nn
 
 from v3.distributions import spline
-from v3.distributions.hazard import HazardNet
+from v3.distributions.hazard import HazardLaw, HazardNet
 from v3.dynamics.neural_generator import mlp
 
 BLOCKS = dict(memory=(0, 96), readout=(96, 128), context=(128, 144), quality=(144, 152), state=(152, 156), speed=(156, 158), wear=(158, 160))
@@ -15,12 +15,14 @@ SHARING = ("four", "shared_state", "shared", "features")
 
 
 class Residual(nn.Module):
+    """x + net(LayerNorm(x))."""
+
     def __init__(self, width, inner):
         super().__init__()
-        self.net = mlp(width, inner, width, dropout=0.1)
+        self.before, self.net = nn.LayerNorm(width), mlp(width, inner, width, dropout=0.1)
 
     def forward(self, x):
-        return x + self.net(x)
+        return x + self.net(self.before(x))
 
 
 class Trunk(nn.Module):
@@ -39,11 +41,28 @@ class Trunk(nn.Module):
         return self.leave(self.blocks(self.norm(self.enter(x))))
 
 
+def plain_trunk(kind, inputs=160):
+    """Comparators of the scaling study with the parameter count of the default trunk: "linear" maps the 160 numbers through one narrow layer
+    without any curve and is told so by its name; "mlp" has one hidden layer and no residual path. Both end in the 128-wide interface."""
+    count = sum(p.numel() for p in Trunk().parameters())
+    middle = max(1, round((count - 128) / (inputs + 128 + (1 if kind == "mlp" else 0))))
+    first, second = nn.Linear(inputs, middle, bias=kind == "mlp"), nn.Linear(middle, 128)
+    for m in (first, second):
+        nn.init.xavier_uniform_(m.weight)
+    nn.init.zeros_(second.bias)
+    if kind == "linear":
+        return nn.Sequential(first, second)
+    if kind == "mlp":
+        nn.init.zeros_(first.bias)
+        return nn.Sequential(first, nn.SiLU(), nn.Dropout(0.1), second)
+    raise ValueError(kind)
+
+
 def last(width, bins, layers):
-    """Final layer whose output is the identity transform at the start."""
+    """Final layer whose output is exactly the identity transform at the start: zero numbers mean equal bins and slopes of one
+    (`spline.knots`). The experts still part at once, because each learns from its own hidden layers."""
     out = nn.Linear(width, layers * spline.width(bins))
-    nn.init.normal_(out.weight, std=1e-3)
-    nn.init.zeros_(out.bias)  # zero numbers mean equal bins and slopes of one (spline.knots)
+    nn.init.zeros_(out.weight), nn.init.zeros_(out.bias)
     return out
 
 
@@ -140,11 +159,11 @@ class LognormalExperts(nn.Module):
 
 
 class FreeMixture(nn.Module):
-    """F2: 128 -> 128 -> 12 for four weights, locations and spreads, without any state."""
+    """F2: 128 -> 128 -> 12 for four weights, locations and spreads, without any state. count=1: the single lognormal F0."""
 
-    def __init__(self):
+    def __init__(self, count=4):
         super().__init__()
-        self.net = mlp(128, 128, 12, dropout=0.1)
+        self.net = mlp(128, 128, 3 * count, dropout=0.1)
         self.register_buffer("m0", torch.zeros((), dtype=torch.float64))
         self.register_buffer("s0", torch.ones((), dtype=torch.float64))
 
@@ -158,4 +177,26 @@ class FreeMixture(nn.Module):
         return Mixture(torch.log_softmax(logit, -1), Lognormal(self.m0 + self.s0 * m, self.s0 * spread))
 
 
-__all__ = ["BLOCKS", "DirectExperts", "FreeMixture", "HazardNet", "LognormalExperts", "Trunk"]
+class HazardExpert(nn.Module):
+    """F5: one hazard in continuous time for every forecast, without any state. It starts at the median life of the fit tools."""
+
+    def __init__(self):
+        super().__init__()
+        self.net = HazardNet()
+
+    @torch.no_grad()
+    def fit_scale(self, life_s_by_tool):
+        rows = [torch.as_tensor(v, dtype=torch.float64).median() for v in life_s_by_tool if len(v)]
+        if rows:
+            rate = float(math.log(2) / torch.stack(rows).mean().clamp_min(100.0) * 100)
+            self.net.net[-1].bias.fill_(math.log(math.expm1(max(rate - 1e-4, 1e-6))))
+        return self
+
+    def forward(self, x):
+        from v3.distributions.law import Mixture
+
+        return Mixture(torch.zeros(len(x), 1, dtype=torch.float64), HazardLaw(self.net, x[:, None]))
+
+
+STATELESS = ("mdn", "single", "hazard")  # decoders that read the 128 numbers alone
+__all__ = ["BLOCKS", "DirectExperts", "FreeMixture", "HazardExpert", "LognormalExperts", "STATELESS", "Trunk", "plain_trunk"]

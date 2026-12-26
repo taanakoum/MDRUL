@@ -45,7 +45,7 @@ class StochasticFactors(Factors):
         self.refine = nn.ModuleList(Refine(kind) for _ in range(3))
         for old in ("shared", "private", "context"):
             delattr(self, old)
-        self.noise, self.seen = None, []
+        self.noise, self.seen, self.valid = None, [], None   # valid: (releases, tokens) that exist, told by the caller
 
     @property
     def shared(self):
@@ -61,10 +61,10 @@ class StochasticFactors(Factors):
             keep[32:48] = 1.0
         return sd * keep
 
-    def parts(self, m, z, noise=None):
+    def parts(self, m, z, noise=None, on=None):
         mean, sd = self.refine[m].law(z)
         if self.training or noise is not None:
-            self.seen.append((mean, sd))
+            self.seen.append((mean, sd, torch.ones(mean.shape[:-1], dtype=torch.bool) if on is None else on))
         x = mean if noise is None else mean + self.free(sd) * noise
         s, v, c = (x[..., a:b] for a, b in CUTS)
         if self.kind == "no_private":
@@ -74,12 +74,12 @@ class StochasticFactors(Factors):
         return s, v, c
 
     def forward(self, m, z):
-        s, v, c = self.parts(m, z, None if self.noise is None else self.noise["pooled"][..., m, :])
+        s, v, c = self.parts(m, z, None if self.noise is None else self.noise["pooled"][..., m, :], None if self.valid is None else self.valid[0])
         return self.norm[m](s), v, c
 
     def tokens(self, m, z):
         noise = None if self.noise is None else self.noise["tokens"][m]
-        s, v, _ = self.parts(m, z, noise)
+        s, v, _ = self.parts(m, z, noise, None if self.valid is None else self.valid[1])
         return s, v
 
     def draw(self, shape, seed):
@@ -97,3 +97,11 @@ def divergence(mean, sd, on):
     """Mean KL to a standard normal over valid coordinates; on [...] without the last axis."""
     each = 0.5 * (mean.square() + sd.square() - 1 - 2 * sd.log()).mean(-1)
     return (each * on).sum() / on.sum().clamp_min(1)
+
+
+def total_divergence(seen):
+    """The same over everything an adapter has spread since the last look: every release and token that exists counts once, padding and
+    missing ones never. None without any."""
+    each = [(0.5 * (m.square() + s.square() - 1 - 2 * s.log()).mean(-1), on) for m, s, on in seen]
+    count = sum(int(on.sum()) for _, on in each)
+    return sum((v * on).sum() for v, on in each) / count if count else None

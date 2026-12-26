@@ -54,7 +54,7 @@ class Usefulness(nn.Module):
 
     def location(self, raw):
         """The number that takes the place of the point value in the task gate."""
-        return raw.mean(-1) if self.kind == "quantile" else raw[..., 0]
+        return self.quantiles(raw).mean(-1) if self.kind == "quantile" else raw[..., 0]   # the mean of the 19 ordered values, not of the numbers behind them
 
     def parts(self, raw):
         """Location, scale and probability of being useful."""

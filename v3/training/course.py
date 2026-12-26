@@ -19,18 +19,19 @@ from v21.training import crossfit, targets
 from v21.training import stages as reference
 from v21.training.replays import collate, monitor_views
 from v3 import device
+from v3.adapters.stochastic import total_divergence
 from v3.dynamics import filtering
 from v3.dynamics.stochastic_dynamics import Baseline, WearProcess, energy_all_pairs, noise, path_loss, rollout
-from v3.models import routing
+from v3.models import routing, selection
 from v3.models.mdrul import MDRUL, STATE, Settings
 from v3.objectives import forecast
-from v3.training import keys, loop
+from v3.training import keys, loop, samplers
 from v3.training.plan import SEQUENCE, TEACHER, How
 from v3.training.pretrain import Pretraining
 
 RAMP = lambda s: min(1.0, max(0.0, (s - 0.10) / 0.30))  # noqa: E731  P4: undamaged only, then a rise to half of the weight
 PASS = ("z", "any", "pattern", "quality", "context", "readout", "trust", "prior_gamma", "macro", "gamma", "node", "speed_mean", "speed_var", "entropy", "moved",
-        "prior_level", "b_slow", "b_faded", "b_context", "b_common", "b_gamma", "direct", "crossed", "surprise", "evidence", "value", "generator")
+        "prior_level", "quiet", "b_slow", "b_faded", "b_context", "b_common", "b_gamma", "direct", "crossed", "surprise", "evidence", "value", "generator")
 READ = ("ref.operating.", "ref.bypass.", "ref.gates.integrity", "ref.gates.fast", "ref.gates.age", "ref.attention.")
 FUSION = ("ref.bottleneck.", "ref.bridge.", *READ)
 ADAPT = ("ref.adapters.", "ref.factors.")
@@ -71,9 +72,7 @@ class Course:
         finished stages are kept, `keys.Disk` or by default this process. prefix: a releases.Store for adaptive encoders. inner: this is a
         teacher. held: tools kept from every stage, for a router that reads the trunk itself (branch_routing "latent"). places {stage: tag
         of the device it runs on}; by default every stage runs here."""
-        if s.branch_routing == "latent" and not held:
-            held = held_out(role.fit, seed)
-            role = apart(role, tuple(u for u in role.fit if u not in held), monitor)
+        role, held = parted(role, monitor, s, seed, held)
         self.role, self.monitor, self.how, self.seed, self.epochs, self.log = role, tuple(monitor), how, seed, epochs, log
         self.settings, self.prefix, self.inner, self.held, self.places = s, prefix, inner, tuple(held), dict(places or {})
         self.net = build(role, s, how, seed).eval()
@@ -84,16 +83,25 @@ class Course:
         self.facts, self.report = self.net.facts, {"facts": dict(self.net.facts)}
         self.fit_inputs()
         self.after_first = None     # adapters as P1 left them: the fixed target of the reconstruction loss
-        self.wear = WearProcess(how.trajectory, rate=self.facts["rate"] / self.facts["wear_sd"]) if how.trajectory != "none" else None
+        kind = "full" if how.trajectory in samplers.KINDS else how.trajectory
+        with torch.device("cpu"), torch.random.fork_rng(devices=[]):
+            torch.manual_seed(77 + seed)
+            self.wear = WearProcess(kind, rate=self.facts["rate"] / self.facts["wear_sd"]) if kind != "none" else None
+            self.sampler = samplers.KINDS[how.trajectory]() if how.trajectory in samplers.KINDS else None
+        for m in (self.wear, self.sampler):
+            if m is not None:
+                m.to(torch.get_default_device())
         self.baselines = Baseline(), Baseline()   # running means of the sampled costs in L_path
         self.basis = ((0.0, 1.0), (0.0, 1.0))
         self.memo, self.weighing, self.disk, self.done, self.paths_ready = {}, {}, keys.Memory() if disk is None else disk, None, False
         self.keys = keys.names(self)
 
     # ---- the whole course ------------------------------------------------------------------------------------------------
-    def run(self, until=SEQUENCE[-1]):
-        """Runs what is missing and goes on from the latest finished stage, whichever arm produced it."""
+    def run(self, until=SEQUENCE[-1], side=None):
+        """Runs what is missing and goes on from the latest finished stage, whichever arm produced it. side: also the wear paths of P6b, which
+        nothing reads before P9a; by default every course but a teacher that stops earlier has them."""
         reach = SEQUENCE.index(until)
+        side = reach >= SEQUENCE.index("P9a") or (not self.inner if side is None else side)
         chain = [k for k in self.keys if k != keys.SIDE and SEQUENCE.index(k) <= reach]
         ready = [i for i, k in enumerate(chain) if self.disk.has(self.keys[k])]
         if ready and (self.done is None or SEQUENCE.index(chain[ready[-1]]) > SEQUENCE.index(self.done)):
@@ -101,10 +109,10 @@ class Course:
         for k in chain:
             if self.done is not None and SEQUENCE.index(k) <= SEQUENCE.index(self.done):
                 continue
-            if SEQUENCE.index(k) > SEQUENCE.index(keys.SIDE):
+            if side and SEQUENCE.index(k) > SEQUENCE.index(keys.SIDE):
                 self.paths()
             self.finish(k)
-        if reach >= SEQUENCE.index(keys.SIDE):
+        if side and reach >= SEQUENCE.index(keys.SIDE):
             self.paths()
         return self
 
@@ -114,7 +122,7 @@ class Course:
         with self.disk.lock(self.keys[k]):
             if self.disk.has(self.keys[k]):
                 return self.resume(k)
-            start = {n: v.detach().clone() for n, v in self.net.state_dict().items()}
+            start = copy.deepcopy(self.net.state_dict())
             self.do(k)
             self.disk.save(self.keys[k], self.state(k, start))
             for name in ("", "steps", "P1", "P2", "P3"):  # side files of the stage are of no use any more
@@ -134,6 +142,8 @@ class Course:
                 Course(self.role, self.monitor, self.settings, self.how, self.seed, self.epochs, self.log, self.disk, self.prefix, self.inner, self.held, self.places).run(keys.SIDE)
         got = self.disk.load(key)
         self.wear.load_state_dict(got["wear"])
+        if self.sampler is not None:
+            self.sampler.load_state_dict(got["sampler"])
         self.report[keys.SIDE], self.paths_ready = got["report"][keys.SIDE], True
 
     def do(self, stage):
@@ -150,9 +160,12 @@ class Course:
         found = {k: v for k, v in self.report.items() if k == stage or stage == "P3" and k in ("P1", "P2", "facts")}
         out = dict(stage=stage, net=keys.changes(start, self.net, stage), report=plain(found), basis=self.basis, key=self.keys[stage], fit=self.role.fit,
                    monitor=self.monitor, seed=self.seed, device=device.name(), settings=repr(self.settings), how=repr(self.how))
-        if stage == "P3":  # the encoders' frozen blocks are those of the published weights
-            out["after_first"] = {k: {n: v for n, v in m.items() if k != "encoders" or learned(n)} for k, m in self.after_first.items()}
-        return dict(out, wear=self.wear.state_dict()) if stage == keys.SIDE else out
+        if stage == "P3":  # what P1 left, wherever P1, P2 or P3 changed anything; the rest is as it was built
+            place = dict(adapters="ref.adapters.", encoders="encoders.")
+            out["after_first"] = {k: {n: v for n, v in m.items() if place[k] + n in out["net"] or not keys.same(v, start[place[k] + n])} for k, m in self.after_first.items()}
+        if stage == keys.SIDE:
+            out.update(wear=self.wear.state_dict(), sampler=None if self.sampler is None else self.sampler.state_dict())
+        return out
 
     def resume(self, stage):
         """Goes on after `stage`, with the changes of every stage of the chain up to it in their order."""
@@ -180,7 +193,10 @@ class Course:
     # ---- items and batches -----------------------------------------------------------------------------------------------
     def item(self, u, spec=None):
         """A whole stream of a tool with its outcomes, the number of events before the endpoint and what followed the last of them."""
-        i = self.role.item(u, whole=True) if spec is None else self.role.item(u, spec, whole=True)
+        return self.dress(self.role.item(u, whole=True) if spec is None else self.role.item(u, spec, whole=True))
+
+    def dress(self, i):
+        u = i.tool
         if not hasattr(i, "inside"):
             known = self.role.labels is not None and u in self.role.labels.tails
             i.inside = targets.inside(i.stream, self.role.labels.tails[u]) if known else len(i.stream["time"])
@@ -196,7 +212,24 @@ class Course:
     def altered(self, u, k):
         return self.item(u, self.role.altered(u, k).spec)
 
-    def batch(self, items):
+    @property
+    def choosing(self):
+        """Does this arm refuse evidence by now?"""
+        return self.settings.rejection != "soft" and bool(self.net.valuing)
+
+    def admitted(self, items):
+        """The items without what the network refuses. Choices hold for one epoch and are made anew for the next one and for every monitor."""
+        if not self.choosing:
+            return items
+        made = self.memo.setdefault("choice", {})
+        for i in items:
+            if (i.tool, i.spec) not in made:
+                with reference.resting(self.net):
+                    made[i.tool, i.spec] = selection.select(self.net, self.role, i, self.dress, lambda one: self.batch([one], chosen=True)["b"])
+        return [made[i.tool, i.spec] for i in items]
+
+    def batch(self, items, chosen=False):
+        items = items if chosen else self.admitted(items)
         x = collate(items)
         n = x["b"]["valid"].shape[1]
         x["inside"] = x["b"]["valid"] & (torch.arange(n) < torch.tensor([i.inside for i in items])[:, None])
@@ -235,13 +268,15 @@ class Course:
             o = self.net(x["b"], keep_tasks=True)
         keep = {k: o[k] for k in PASS if k in o and torch.is_tensor(o[k])}
         keep.update({f"s_{k}": o["state"][k] for k in STATE}, measured=o["read"]["measured"], h=o["read"]["h"])
-        return [{k: v[j: j + 1, : len(i.stream["time"])] for k, v in keep.items()} for j, i in enumerate(items)]
+        if self.net.sampling:
+            keep.update({f"who_{k}": v.expand(*x["b"]["valid"].shape, *v.shape[2:]) for k, v in o["who"].items()})
+        return [{k: v[j: j + 1, : len(i.stream["time"])] for k, v in keep.items()} for j, i in enumerate(x["items"])]
 
     def compute_encoded(self, items):
         x = self.batch(items)
         with reference.resting(self.net):
             e = self.net.encode(x["b"])
-        return [{k: v[j: j + 1, : len(i.stream["time"])] for k, v in e.items() if v is not None} for j, i in enumerate(items)]
+        return [{k: v[j: j + 1, : len(i.stream["time"])] for k, v in e.items() if v is not None} for j, i in enumerate(x["items"])]
 
     def compute_first(self, items):
         """Pooled vectors of the adapters, and of the encoders below them, as P1 left them."""
@@ -257,7 +292,7 @@ class Course:
             for k, m in self.fronts().items():
                 m.load_state_dict(now[k])
             self.rest()
-        return [z[j: j + 1, : len(i.stream["time"])] for j, i in enumerate(items)]
+        return [z[j: j + 1, : len(i.stream["time"])] for j, i in enumerate(x["items"])]
 
     def fronts(self):
         out = dict(adapters=self.net.ref.adapters)
@@ -267,7 +302,12 @@ class Course:
 
     def learn(self, items, seed, frozen=False, detach=False):
         """A batch and the pass of the network that learns from it. frozen: the encoded releases are read from storage."""
-        x, e = self.batch(items), self.stored(items, "encoded") if frozen else None
+        x, e = self.batch(items), None
+        if frozen and self.choosing:   # the releases themselves depend on what was refused
+            with reference.resting(self.net):
+                e = self.net.encode(x["b"])
+        elif frozen:
+            e = self.stored(items, "encoded")
         if e is None and self.net.training and self.settings.adapter in ("private", "stochastic"):
             self.net.noise(x["b"]["valid"].shape, seed)
         o = self.net(x["b"], encoded=e, detach=detach, keep_tasks=True)
@@ -293,14 +333,14 @@ class Course:
     def stage(self, name, rates, step, monitor=None, share=lambda _: 1.0, natural_only=False, extra=(), start=False, accept=None, root=None, new_epoch=None):
         """rates: {name starts: learning rate}. step(items, update) -> (loss, record). new_epoch(epoch) runs before its first update."""
         root = self.net if root is None else root
-        allowed = {n: r for n, _ in root.named_parameters() for starts, r in rates.items() if n.startswith(starts)}
+        allowed = {n: r for n, _ in root.named_parameters() for starts, r in rates.items() if n.startswith(starts) and not self.fixed(n)}
         per, plans, ceiling = math.ceil(len(self.role.fit) / 2), {}, self.how.ceiling(name)
         flags = {n: p.requires_grad for n, p in root.named_parameters()}
 
         def go(update, planned):
             epoch, i = divmod(update, per)
             if epoch not in plans:
-                plans.clear()
+                plans.clear(), self.memo.pop("choice", None)
                 if new_epoch is not None:
                     new_epoch(epoch)
                 plans[epoch] = self.draw(name, epoch, lambda u: share(u / planned), natural_only)
@@ -315,17 +355,24 @@ class Course:
         self.report[name] = out
         return out
 
+    def fixed(self, name):
+        return name.startswith(tuple(f + "." for f in self.how.frozen))
+
     def judged(self, monitor):
         """A monitor asks for the same releases many times and trains nothing: meanwhile learning encoders compute each one once."""
         def go():
             e = self.net.encoders
-            if e is None or e.resting:
-                return monitor()
-            e.rest()
+            self.memo.pop("choice", None)
             try:
-                return monitor()
+                if e is None or e.resting:
+                    return monitor()
+                e.rest()
+                try:
+                    return monitor()
+                finally:
+                    e.rest(False)
             finally:
-                e.rest(False)
+                self.memo.pop("choice", None)
         return go
 
     def carried(self):
@@ -363,8 +410,12 @@ class Course:
 
     def rows(self, o, on):
         """Arguments of `MDRUL.neural` from a pass or from stored results."""
-        who = o.get("who") or self.net.people(len(on))
-        return self.net.rows(dict(o, who=who), on)
+        return self.net.rows(dict(o, who=self.who(o, len(on))), on)
+
+    def who(self, o, n):
+        if "who" in o:
+            return o["who"]
+        return {k: o[f"who_{k}"] for k in ("speed", "log_weight", "shift")} if "who_speed" in o else self.net.people(n)
 
     def nll(self, laws, x, on, which):
         """[Q] scores of one law and which rows count."""
@@ -444,7 +495,7 @@ class Course:
 
     def unmoved(self, law, on, x, items, which):
         """L_rob: a contradicting wording adds nothing measured, so the undamaged stream of the same tool is the fixed target."""
-        rows = x["redundant"].nonzero()[:, 0].tolist()
+        rows, items = x["redundant"].nonzero()[:, 0].tolist(), x["items"]
         if not rows:
             return None
         clean = [self.item(items[k].tool) for k in rows]
@@ -466,15 +517,12 @@ class Course:
 
     def spread_cost(self, x):
         """Divergence of the adapter's distributions from a standard normal over the releases of this pass."""
-        f = self.net.ref.factors
-        seen = getattr(f, "seen", None)
+        seen = getattr(self.net.ref.factors, "seen", None)
         if not seen:
             return None
-        from v3.adapters.stochastic import divergence
-
-        rows = [divergence(m, s, torch.ones(m.shape[:-1])) for m, s in seen if m.numel()]
+        value = total_divergence(seen)
         seen.clear()
-        return torch.stack(rows).mean() if rows else None
+        return value
 
     # ---- P4 --------------------------------------------------------------------------------------------------------------------
     def P4(self):
@@ -514,8 +562,11 @@ class Course:
         """The V2.1 forecast head on this network's state and readout: the reference beside the direct branch."""
         r, b = self.net.ref, x["b"]
         now = r.direct(b)
-        s = dict(node=o["node"], macro=o["macro"], gamma=o["gamma"], speed_mean=o["speed_mean"], speed_var=o["speed_var"], entropy=o["entropy"])
-        d = o["node"].shape[-1]
+        node, macro = o["node"], o["macro"]
+        if self.net.sampling:
+            node, macro = self.gridded(o)
+        s = dict(node=node, macro=macro, gamma=o["gamma"], speed_mean=o["speed_mean"], speed_var=o["speed_var"], entropy=o["entropy"])
+        d = node.shape[-1]
         read = dict(h=o["readout"], context=o["context"], r=o["trust"], available=b["latest"] >= 0, value=None)
         rate = (o["node"].float() * o["state"]["rate"]).sum(-1)
         wear = dict(common=o["state"]["common"], mean_rate=rate, rate_sd=(o["node"].float() * (o["state"]["rate"] - rate[..., None]).square()).sum(-1).clamp_min(1e-12).sqrt())
@@ -523,6 +574,13 @@ class Course:
         bypass = r.bypass(b, r.adapters.scales["physical"]) * r.design.bypass
         pack, evidence = r.pack(b["time"], b["gap"], o["z"], now, r.change(o["z"], o["z"], now, b, b["same_pattern"]), read, s, wear, bypass, x["base"], b["pair_seen"])
         return dict(r.predict(pack, evidence, s, x["base"], tilted=False), x=pack, evidence=evidence)
+
+    def gridded(self, o):
+        """Posterior mass of sampled speeds at the nearest of the nine fixed ones: the audited head, which stands beside the forecast as its
+        reference, knows no others."""
+        speeds, own = self.net.ref.grid.speeds(), self.who(o, len(o["node"]))["speed"]
+        at = torch.nn.functional.one_hot((own[..., None] - speeds).abs().argmin(-1), len(speeds)).double().expand(*o["node"].shape, -1)
+        return (o["node"][..., None] * at).sum(-2), torch.einsum("bldm,bldk->blkm", o["macro"], at)
 
     def packed(self, u):
         x = self.batch([self.item(u)])
@@ -578,7 +636,7 @@ class Course:
     def P5b_0(self):
         """The audited phase and speed model. Its result is the start and the comparison of the learned dynamics."""
         net, r = self.net, self.net.ref
-        self.stage("P5b.0", {("ref.generator.alpha", "ref.grid.", "ref.emission."): 1e-3}, lambda i, _: self.likelihood(i, r), self.likelihoods(r), natural_only=True)
+        self.stage("P5b.0", {("ref.generator.alpha", *self.controlled, "ref.grid.", "ref.emission."): 1e-3}, lambda i, _: self.likelihood(i, r), self.likelihoods(r), natural_only=True)
         r.start_filter()
         net.filtering.fill_(True)
         self.forget()
@@ -591,44 +649,48 @@ class Course:
     def dynamics(self, items):
         """L5 with the learned generator and emission, on memories read at the start of the current group of epochs."""
         x, b, now, o = self.observations(items)
-        memory = dict(slow=o["b_slow"], faded=o["b_faded"], context=o["b_context"], common=o["b_common"], gamma=o["b_gamma"])
+        memory = self.remembered(self.seen(o), b)
         if self.settings.susceptibility in ("gaussian", "flow"):
-            return self.sampled(x, b, now, o, memory)
+            return self.sampled(x["end"], b, now, o["z"], memory)
         who = self.net.people(len(items))
-        evidence, last, extra = forecast.filtered(self.net, b, o["z"], now, memory, who, filtering.start(who["log_weight"]))
+        evidence, last, extra = forecast.filtered(self.net, b, o["z"], now, memory, who, filtering.start(who["log_weight"][:, 0]))
         value, parts = forecast.sequence(self.net, b, evidence, last, extra, x["end"], len(self.role.fit))
         return value, {k: v for k, v in parts.items() if k != "each"}
 
-    def sampled(self, x, b, now, o, memory):
+    @staticmethod
+    def remembered(o, b):
+        """What the rates and the emission read, as fixed numbers: before every event, and after the last one for what follows it."""
+        rows, last = torch.arange(len(b["valid"])), b["valid"].sum(1) - 1
+        after = {k: o["state"][name][rows, last][:, None].detach() for k, name in (("slow", "a_slow"), ("context", "context"), ("common", "a_common"), ("gamma", "a_gamma"))}
+        return dict({k: o[f"b_{k}"].detach() for k in ("slow", "faded", "context", "common", "gamma")}, **{"after_" + k: v for k, v in after.items()})
+
+    def sampled(self, end_of, b, now, z, memory):
         """L_IW: one prefix per tool, replayed from its beginning for every draw; the draws' starting weights are prior / proposal."""
         net, s, lat = self.net, self.settings, self.net.latent
         n, length = b["valid"].shape
-        code = lat.encode(o["z"], memory["context"], now["any"]) if s.proposal == "learned" else torch.zeros(n, length, 96)
+        code = net.prefixes(b, z, now["any"]) if s.proposal == "learned" else torch.zeros(n, length, 96)
         count = b["valid"].sum(1)
         cut = torch.stack([torch.randint(1, int(c) + 1, ()) for c in count]) if net.training or self.epochs is not None or torch.is_grad_enabled() else count
         rows = torch.arange(n)
-        c0 = net.ref.operating(net.measured((n,)), torch.zeros(n, 16)).detach()
-        draws = s.draws if torch.is_grad_enabled() else 256
+        c0 = net.beginning(b).detach()
+        draws = s.draws if torch.is_grad_enabled() else int(net.particles)
         u, ratio = lat.draw(torch.randn(n, draws, s.latent, dtype=torch.float64), code[rows, cut - 1], c0)
         part = dict(b, valid=b["valid"] & (torch.arange(length) < cut[:, None]))
         each, tails = [], []
         speed, shift = lat.effect(u)
-        who = dict(speed=speed, shift=shift, log_weight=torch.zeros(n, draws, dtype=torch.float64))
         # every draw is one tool of its own: its evidence is not mixed with that of the others
         big = lambda t: t[:, None].expand(n, draws, *t.shape[1:]).flatten(0, 1)  # noqa: E731
-        alone = dict(speed=who["speed"].flatten()[:, None], shift=who["shift"].flatten(0, 1)[:, None], log_weight=torch.zeros(n * draws, 1, dtype=torch.float64))
-        evidence, last, extra = forecast.filtered(net, {k: big(v) for k, v in part.items() if k in ("valid", "gap")}, big(o["z"]),
+        alone = dict(speed=speed.flatten()[:, None, None], shift=shift.flatten(0, 1)[:, None, None])
+        evidence, last, extra = forecast.filtered(net, {k: big(v) for k, v in part.items() if k in ("valid", "gap", "regime")}, big(z),
                                                   {k: big(v) for k, v in dict(now, any=now["any"] & part["valid"]).items()}, {k: big(v) for k, v in memory.items()},
-                                                  alone, filtering.start(alone["log_weight"]))
+                                                  alone, filtering.start(torch.zeros(n * draws, 1, dtype=torch.float64)))
         total = evidence.sum(1).view(n, draws)
         done = cut == count
         end = torch.zeros(n, draws, dtype=torch.float64)
         if done.any():
             pick = big(done[:, None].float())[:, 0] > 0
-            at = big(count[:, None])[:, 0]
-            q = extra["generator"][torch.arange(n * draws), at - 1]
-            e = {k: big(v[:, None])[:, 0][pick] for k, v in x["end"].items()}
-            end = end.flatten().index_put((pick,), forecast.endpoint_tail(last[pick], q[pick], e)).view(n, draws)
+            e = {k: big(v[:, None])[:, 0][pick] for k, v in end_of.items()}
+            end = end.flatten().index_put((pick,), forecast.endpoint_tail(last[pick], extra["tail"][pick], e)).view(n, draws)
         each.append(total), tails.append(end)
         value = forecast.importance_bound(ratio, total, end, (now["any"] & part["valid"]).sum(1).double())
         w = torch.softmax(ratio + total + end, -1)
@@ -661,17 +723,42 @@ class Course:
         for u in self.role.fit:
             x, o = self.batch([self.item(u)]), self.stored([self.item(u)])
             on = x["inside"]
-            speed = self.net.people(1)["speed"][0]
+            speed = self.who(o, 1)["speed"]
+            speed = speed[on] if self.net.sampling else speed[0, 0]
             rows.append((o["b_slow"][on], o["b_context"][on], o["b_common"][on] / self.facts["wear_sd"], speed, o["b_gamma"][on]))
         self.net.adjust.centre(rows)
 
     def P5b_1(self):
         more = {("latent.",): 1e-4} if self.settings.susceptibility in ("gaussian", "flow") else {}
-        self.learned_dynamics("P5b.1", {("adjust.net.", "adjust.skip", "emission."): 1e-4, ("ref.generator.alpha", "ref.grid.", "ref.emission."): 3e-5, **more})
+        self.learned_dynamics("P5b.1", {("adjust.net.", "adjust.skip", "emission."): 1e-4, ("ref.generator.alpha", *self.controlled, "ref.grid.", "ref.emission."): 3e-5, **more})
 
     def P5c(self):
         more = {("latent.",): 1e-4} if self.settings.susceptibility in ("gaussian", "flow") else {}
         self.learned_dynamics("P5c", {("ref.grid.", "adjust.personal."): 1e-4, **more})
+        if self.net.sampling:
+            self.enough()
+
+    @property
+    def controlled(self):
+        """The effect of recorded settings on the rates, where the source records them."""
+        return ("ref.generator.beta",) if self.net.ref.design.controls == "regime" else ()
+
+    def enough(self):
+        """Effective draws at the forecasts of the fit tools. Under a fifth of them the forecasts use 512, and what is still missing then is
+        written down as unresolved (handbook V3.7b)."""
+        def look():
+            self.forget()
+            rows = []
+            for u in self.role.fit:
+                x, o = self.frozen([self.item(u)])
+                rows.append(1 / o["node"][x["inside"] & x["b"]["query"]].square().sum(-1))
+            return float(torch.cat(rows).median()) / int(self.net.particles)
+        shares = {int(self.net.particles): look()}
+        if min(shares.values()) < 0.2 and int(self.net.particles) < 512:
+            self.net.particles.fill_(512)
+            shares[512] = look()
+        self.report["P5c"]["effective_draws"] = dict(shares=shares, collapsed=shares[int(self.net.particles)] < 0.2)
+        self.forget()
 
     # ---- P6 --------------------------------------------------------------------------------------------------------------------
     def diagnosis(self, items):
@@ -734,7 +821,10 @@ class Course:
             return None
         stack = {k: torch.stack([r[k] for r in rows]) for k in ("times", "y", "on", "offset", "last", "level", "block", "visit")}
         k, j = torch.tensor([r["item"] for r in rows]), torch.tensor([r["at"] for r in rows])
-        return dict(stack, k=k, h=o["s_slow"][k, j], context=o["context"][k, j], common=o["s_common"][k, j] / scale, log_w=o["s_log_w"][k, j], x=x)
+        who, full = self.who(o, len(items)), x["b"]["valid"].shape
+        speed, shift = (who[name].expand(*full, *who[name].shape[2:])[k, j] for name in ("speed", "shift"))
+        return dict(stack, k=k, h=o["s_slow"][k, j], context=o["s_context"][k, j], common=o["s_common"][k, j] / scale, log_w=o["s_log_w"][k, j], x=x, speed=speed, shift=shift,
+                    controls=self.net.ref.governed(x["b"]["regime"])[0][k, j])
 
     def simulate(self, w, paths, seed, threshold=None, posterior=False, process=None):
         """Paths of the wear process from the joint posterior at each forecast; the phase moves with the learned generator, whose memory
@@ -745,14 +835,13 @@ class Course:
         d, j = p.shape[1:]
         drawn = torch.multinomial(p.flatten(1), paths, replacement=True, generator=g)
         node, phase = drawn // j, drawn % j
-        who = net.people(n)
-        speed = who["speed"].gather(1, node)
+        speed, shift = w["speed"].gather(1, node), w["shift"].gather(1, node[..., None].expand(-1, -1, 4))
         r = net.ref
 
         def phase_step(phase, level, delta, _):
             macro = torch.nn.functional.one_hot(torch.tensor([0, 0, 1, 1, 2, 2, 3, 3])[phase], 4).double()
             wide = lambda v: v[:, None].expand(n, paths, *v.shape[1:]).flatten(0, 1)  # noqa: E731
-            q = self.path_generator(wide(w["h"]), wide(w["context"]), level.flatten(), speed.flatten(), macro.flatten(0, 1), r)
+            q = self.path_generator(wide(w["h"]), wide(w["context"]), level.flatten(), speed.flatten(), macro.flatten(0, 1), wide(w["controls"]), shift.flatten(0, 1))
             from v3.dynamics.neural_generator import advance
 
             row = torch.nn.functional.one_hot(phase.flatten(), 8).double()
@@ -765,12 +854,14 @@ class Course:
         draws = noise(n, paths, steps, g)
         return rollout(process, dict(h=w["h"], context=w["context"], wear=w["common"], nodes=speed, phase=phase), None, w["times"], phase_step, draws, extra, threshold)
 
-    def path_generator(self, h, context, wear, speed, macro, r):
+    def path_generator(self, h, context, wear, speed, macro, controls, shift):
+        """Settings stay as they were last recorded: what a tool will cut later is not known."""
         from v3.dynamics.neural_generator import build as chain
         from v3.dynamics.neural_generator import rates
 
+        r = self.net.ref
         g = self.net.adjust(h, context, wear, speed[:, None], macro) if self.settings.generator != "fixed" else 0.0
-        lam = rates(r.generator.alpha, r.generator.beta, torch.zeros(3, dtype=torch.float64), speed[:, None], g)
+        lam = rates(r.generator.alpha, r.generator.beta, controls, speed[:, None], g + shift[:, None])
         return chain(lam, tuple(r.design.phases), self.net.adjust.skip if self.settings.generator == "skip" else None)[:, 0]
 
     def path_terms(self, items, update, evaluate=False, w=None):
@@ -813,6 +904,10 @@ class Course:
     def P6b(self):
         if self.wear is None:
             return
+        if self.sampler is not None:  # the wear process itself is that of the default arm
+            full = Course(self.role, self.monitor, self.settings, samplers.teacher(self.how), self.seed, self.epochs, self.log, self.disk, self.prefix, self.inner, self.held, self.places)
+            self.wear.load_state_dict(full.run(keys.SIDE).wear.state_dict())
+            return samplers.train(self)
         steps = lambda i, update: self.path_terms(i, update)  # noqa: E731
 
         def monitor():
@@ -854,7 +949,8 @@ class Course:
     @staticmethod
     def seen(o):
         """Stored results in the form of a pass."""
-        return dict(o, state={k: o[f"s_{k}"] for k in STATE if f"s_{k}" in o})
+        out = dict(o, state={k: o[f"s_{k}"] for k in STATE if f"s_{k}" in o})
+        return dict(out, who={k: o[f"who_{k}"] for k in ("speed", "log_weight", "shift")}) if "who_speed" in o else out
 
     def frozen(self, items):
         """Batch and stored pass, for stages that only train what reads the 160 numbers."""
@@ -935,11 +1031,13 @@ class Course:
         return loss.evidence(u, o["trust"].detach(), b["latest"] > b["last_query"][..., None], 1.0)
 
     def joint(self, name, rates, everything, frozen=True, start=True, accept=None):
-        """P8b, P8c (L_new) and P9a, P9b (L_joint). The likelihood of the state model reads observations it may not shape."""
+        """P8b, P8c (L_new) and P9a, P9b (L_joint). Two passes with two owners (handbook 10): the forecasts read the state through the
+        differentiable filter, so they train the observation; the likelihood reads the same observation and memories as fixed numbers, so
+        it trains the state model and nothing before it."""
         w, net = self.how.weights, self.net
 
         def step(items, update):
-            x, o = self.learn(items, SEQUENCE.index(name) * 10**6 + update, frozen, detach=True)
+            x, o = self.learn(items, SEQUENCE.index(name) * 10**6 + update, frozen)
             terms, weights, laws, on = self.forecast_terms(x, o)
             if name == "P8c" or everything:
                 terms["innovation"] = loss.reduce(o["surprise"].double(), o["any"] & x["b"]["valid"], x["weight"])
@@ -970,13 +1068,16 @@ class Course:
     def sequence_term(self, x, o):
         """L5 of the undamaged streams in the batch, with the memories of this pass as fixed numbers."""
         only = x["natural"].nonzero()[:, 0]
-        if len(only) == 0 or self.settings.susceptibility in ("gaussian", "flow"):
+        if len(only) == 0:
             return None
-        b = {k: v[only] for k, v in dict(x["b"], valid=x["inside"]).items() if torch.is_tensor(v)}
-        memory = {k: o[f"b_{k}"][only].detach() for k in ("slow", "faded", "context", "common", "gamma")}
+        whole = dict(x["b"], valid=x["inside"])
+        memory = {k: v[only] for k, v in self.remembered(o, whole).items()}
+        b, end, z = {k: v[only] for k, v in whole.items() if torch.is_tensor(v)}, {k: v[only] for k, v in x["end"].items()}, o["z"][only].detach()
+        if self.net.sampling:
+            return self.sampled(end, b, self.net.ref.direct(b), z, memory)[0]
         who = self.net.people(len(only))
-        evidence, last, extra = forecast.filtered(self.net, b, o["z"][only].detach(), self.net.ref.direct(b), memory, who, filtering.start(who["log_weight"]))
-        return forecast.sequence(self.net, b, evidence, last, extra, {k: v[only] for k, v in x["end"].items()}, len(self.role.fit))[0]
+        evidence, last, extra = forecast.filtered(self.net, b, z, self.net.ref.direct(b), memory, who, filtering.start(who["log_weight"][:, 0]))
+        return forecast.sequence(self.net, b, evidence, last, extra, end, len(self.role.fit))[0]
 
     def path_term(self, items, update):
         """L_path of the frozen wear process: it trains the generator that moves its phases."""
@@ -1009,7 +1110,11 @@ class Course:
         self.joint("P8c", {("memory.",): 1e-4}, everything=False)
 
     def P9a(self):
-        self.joint("P9a", {DYNAMICS: 1e-4, ("adjust.personal.",): 1e-4, (*WEAR, *DIRECT): 2e-4}, everything=True)
+        self.joint("P9a", {(*DYNAMICS, *self.controlled, *self.sampler_parts): 1e-4, ("adjust.personal.",): 1e-4, (*WEAR, *DIRECT): 2e-4}, everything=True)
+
+    @property
+    def sampler_parts(self):
+        return ("latent.",) if self.net.latent is not None else ()
 
     def P9b(self):
         before = next((h["monitor_rank"] for h in self.report.get("P9a", {}).get("history", ()) if "monitor_rank" in h), None)
@@ -1017,7 +1122,7 @@ class Course:
         def kept(record):
             """Refuses an epoch whose observations have collapsed to under half of the directions they had before P9."""
             return before is None or record["rank"] >= 0.5 * before
-        rates = {ADAPT: 3e-5, (*FUSION, "graph.", "memory."): 1e-4, DYNAMICS: 1e-4, ("adjust.personal.",): 1e-4, (*WEAR, *DIRECT): 2e-4}
+        rates = {ADAPT: 3e-5, (*FUSION, "graph.", "memory."): 1e-4, (*DYNAMICS, *self.controlled, *self.sampler_parts): 1e-4, ("adjust.personal.",): 1e-4, (*WEAR, *DIRECT): 2e-4}
         if self.net.encoders is not None:
             rates[("encoders.mixes.",)] = 3e-5
             rates[tuple(n for n, _ in self.net.named_parameters() if n.startswith("encoders.tails.") and (".a." in n or ".b." in n))] = 2e-6
@@ -1049,9 +1154,12 @@ def held_out(fit, seed):
     return tuple(sorted(np.random.default_rng([seed, 91]).permutation(fit)[: 2].tolist()))
 
 
-def learned(name):
-    """Entries of the encoders that training may change (E2 opens whole blocks)."""
-    return ".a." in name or ".b." in name or name.startswith("mixes.")
+def parted(role, monitor, s, seed, held=()):
+    """(role, held): an arm whose router reads the trunk itself gives up two fit tools for it."""
+    if s.branch_routing != "latent" or held:
+        return role, tuple(held)
+    held = held_out(role.fit, seed)
+    return apart(role, tuple(u for u in role.fit if u not in held), monitor), held
 
 
 def apart(role, tools, monitor=()):

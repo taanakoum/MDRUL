@@ -115,6 +115,7 @@ class Pretraining(reference.Pretraining):
             rng = torch.Generator().manual_seed(int(np.random.default_rng([self.seed, 32, int(name[1]), update]).integers(2**31)))
             self.updates = update
             return step(plans[epoch][i], rng, update / max(1, planned))
+        allowed = {n: r for n, r in allowed.items() if not c.fixed("ref." + n)}
         fixed = None if self.epochs is None else dict(c.how.ceilings).get(name, self.epochs[name])
         teacher = name == "P3"
 
@@ -154,8 +155,8 @@ class Pretraining(reference.Pretraining):
         on = x["fresh"].flatten(0, 1)
         if stochastic:
             f.seen.clear()
-        unknown = torch.zeros((len(on), 3))
-        context = net.operating.measured(unknown, unknown.bool())
+        told, known = net.governed(x["regime"].flatten(0, 1))
+        context = net.operating.measured(told.float(), known)
         legal = torch.ones(len(on), 3, 3, dtype=torch.bool)  # the report's summary never holds its force clause, so no ancestry is shared
         value = None
         if "cross" in self.extras:
@@ -245,8 +246,8 @@ class Pretraining(reference.Pretraining):
             t, still = reference.summary(reference.encode(self.teacher.module, x, (0, 1)), x)[0], clock(x["time"], x["gap"])
             y = torch.stack([t.roll(-h, 1) - t - still[:, :, j] for j, h in enumerate(HORIZONS)], 2)
         ok = torch.stack([ahead(on, h) for h in HORIZONS], 2)
-        unknown = torch.zeros((*on.shape, 3))
-        return self.predictor.gru(s)[0], self.net.operating.measured(unknown, unknown.bool()), x["gap"].float(), y, ok, on
+        told, known = self.net.governed(x["regime"])
+        return self.predictor.gru(s)[0], self.net.operating.measured(told.float(), known), x["gap"].float(), y, ok, on
 
     def third(self, table, clock, index, record=True):
         value, row = super().third(table, clock, index)

@@ -130,7 +130,7 @@ def rollout(process, start, context, times, phase_step=None, draws=None, posteri
             out[name].append(x)
         before = times[:, s]
     out = {k: torch.stack(v, 2) for k, v in out.items()}
-    return dict(out, log_p=log_p, kl=cost, absorbed=absorbed, crossed=crossed, noise=draws["reading"])
+    return dict(out, log_p=log_p, kl=cost, absorbed=absorbed, crossed=crossed, noise=draws["reading"], nodes=nodes, latent=draws["latent"])
 
 
 def noise(b, n, steps, generator=None):
