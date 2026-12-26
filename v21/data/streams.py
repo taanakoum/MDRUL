@@ -14,10 +14,13 @@ from v21.data.events import where
 from v21.models.factors import FORCE_SLOT
 
 LAG_CAPTURES = 2  # recent captures kept per family, besides the newest one of the same block
-HEAVY = {"force_x": (3, 4, 256), "image_x": (9, 384), "slots": (4, 1024)}
+HEAVY = {"force_x": (3, 4, 256), "image_x": (9, 384), "slots": (4, 1024), "alt_status": (6, 1024)}
+# which of force recording, photo and chip photo survive, for the other ways a report could have read; without force and
+# chip there is no report. In the last one the recording was taken and written about, but its own delivery failed.
+VERSIONS = ((0, 1, 1), (1, 1, 0), (1, 0, 1), (1, 0, 0), (0, 0, 1), "feed")
 UNIT = 100.0
 POINTERS = ("latest", "before", "memory", "memory_before", "same_pattern", "last_query", "clause_latest", "segment")
-UNKNOWN = ("quality", "physical", "joint_relative", "absolute", "joint", "regime")  # padded with NaN, like any missing number
+UNKNOWN = ("quality", "physical", "joint_relative", "absolute", "joint", "regime", "alt_quality")  # padded with NaN, like any missing number
 
 
 def newest(fresh):
@@ -41,6 +44,11 @@ def memory(fresh, block_of, block, upto=None):
             if len(same) and same[-1] not in recent:
                 out[i, f, LAG_CAPTURES] = same[-1]
     return out
+
+
+def report_quality(on, unconsumed):
+    """Missing, unverified and invalid clauses, share of its sources already used, available clauses."""
+    return 1 - on.mean(), 0.0, 0.0, 1 - unconsumed, on.mean()
 
 
 def regime(a):
@@ -71,6 +79,7 @@ def build(trace, assets, texts=None):
              quality=np.full((n, 3, 5), np.nan, np.float32), force_mask=np.zeros((n, 3, 4), bool), image_mask=np.zeros((n, 9), bool),
              slot_mask=np.zeros((n, 4), bool), axes=np.zeros((n, 3), bool), physical=np.full((n, 60), np.nan, np.float32),
              reference=np.zeros((n, 3, 3), np.float32), absolute=np.full((n, 3, 8), np.nan), joint=np.full((n, 12), np.nan),
+             alt_mask=np.zeros((n, 6, 4), bool), alt_quality=np.full((n, 6, 5), np.nan, np.float32), alt_unconsumed=np.zeros((n, 6), np.float32),
              unconsumed=np.zeros((n, 3), np.float32), block=np.zeros(n, int), block_of=np.zeros((n, 3), int))
     heavy = {k: [None] * n for k in HEAVY}
     events, forces, used = [], [], set()
@@ -85,7 +94,8 @@ def build(trace, assets, texts=None):
             f = "FIT".index(kind)
             a["fresh"][i, f], a["capture"][i, f], a["block_of"][i, f] = True, r.capture, a["block"][i]
             roots = p.ancestry[kind]
-            a["unconsumed"][i, f] = np.mean([k not in used for k in roots])
+            new = {k: k not in used for k in roots}
+            a["unconsumed"][i, f] = np.mean(list(new.values()))
             used.update(roots)
             d = r.payload
             if kind == "F":
@@ -98,15 +108,27 @@ def build(trace, assets, texts=None):
                 heavy["image_x"][i], a["image_mask"][i], a["quality"][i, 1] = d["x"], d["mask"], d["quality"]
                 photo_time = max(photo_time, r.capture)
             else:
-                x, on = d["slots"].copy(), d["slot_on"].copy()
+                x, on = list(d["slots"]), d["slot_on"].copy()  # references, not copies
                 if not d.get("whole"):
                     texts = clauses.store() if texts is None else texts
                     force = p.readings.get("F")
                     state = "missing" if force is None else "complete" if a["axes"][i].all() and a["quality"][i, 0, 0] == 0 else "incomplete"
                     x[3], on[3] = texts[clauses.status(state, photo_state, chip_state)], True
+                    lost = lambda v: "missing" if v == "received" else v  # noqa: E731
+                    chips, other = [k for k in roots if k.startswith("chip:")], [k for k in roots if not k.startswith("chip:")]
+                    heavy["alt_status"][i] = [None] * len(VERSIONS)
+                    for v, version in enumerate(VERSIONS):
+                        f_on, i_on, c_on = (1, 1, 1) if version == "feed" else version
+                        left = other * f_on + chips * c_on
+                        if not left:  # nothing is left to write a report about
+                            continue
+                        m = on & np.array([True, f_on, c_on, True], bool)
+                        words = (state if f_on and version != "feed" else "missing", photo_state if i_on else lost(photo_state), chip_state if c_on else lost(chip_state))
+                        heavy["alt_status"][i][v], a["alt_mask"][i, v] = texts[clauses.status(*words)], m
+                        a["alt_unconsumed"][i, v] = np.mean([new[k] or (version == "feed" and force is not None and k == force.key) for k in left])
+                        a["alt_quality"][i, v] = report_quality(m, a["alt_unconsumed"][i, v])
                 heavy["slots"][i], a["slot_mask"][i] = x, on
-                # missing, unverified and invalid clauses, share of its sources already used, available clauses
-                a["quality"][i, 2] = 1 - on.mean(), 0.0, 0.0, 1 - a["unconsumed"][i, f], on.mean()
+                a["quality"][i, 2] = report_quality(on, a["unconsumed"][i, f])
         if p.query:
             last_end = p.time
     if forces:
@@ -166,7 +188,11 @@ def collate(streams):
             x = torch.zeros((len(streams), n, *HEAVY[k]))
             for b, s in enumerate(streams):
                 for i, v in enumerate(s[k]):
-                    if v is not None:
+                    if isinstance(v, list):
+                        for j, w in enumerate(v):
+                            if w is not None:
+                                x[b, i, j] = torch.from_numpy(w)
+                    elif v is not None:
                         x[b, i] = torch.from_numpy(np.asarray(v, np.float32))
             out[k] = x
             continue

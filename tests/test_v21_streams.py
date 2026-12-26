@@ -42,8 +42,8 @@ class Streams(unittest.TestCase):
                 short, long = streams.build(t[:n], self.a, self.w.texts), streams.cut(self.s[u], n)
                 for k, v in short.items():
                     if k in streams.HEAVY or k == "events":
-                        for x, y in zip(v, long[k]):
-                            self.assertTrue(x is y is None or np.array_equal(x, y), k)
+                        same = lambda x, y: x is y is None or (all(map(same, x, y)) if isinstance(x, list) else np.array_equal(x, y))  # noqa: E731,B023
+                        self.assertTrue(same(v, long[k]), k)
                     elif k == "segment":
                         np.testing.assert_array_equal(v, long[k][:, : v.shape[1]])
                         self.assertTrue((long[k][:, v.shape[1]:] == -1).all())
