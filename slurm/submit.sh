@@ -5,6 +5,11 @@
 #   bash slurm/submit.sh extract               features of the main cohort              (4 cores, at most 4 h)
 #   bash slurm/submit.sh bench                 one complete role of wp09_A1, timed      (8 cores, at most 1 h)
 #   bash slurm/submit.sh plan NAME ELEMENTS    an existing plan of training.jobs        (8 cores x ELEMENTS, at most 4 h each)
+#   bash slurm/submit.sh v21-check             V2.1: tests, inputs and one short training  (8 cores, at most 1 h)
+#   bash slurm/submit.sh v21-bench             V2.1: the reference arm on one role, timed   (8 cores, at most 1 h)
+#   bash slurm/submit.sh v21-wave W            V2.1: every arm up to wave W, 10 folds x 4 rotations (40 x 8 cores, at most 4 h each)
+#   bash slurm/submit.sh v21-arms "A B" "0 1 2" 9   V2.1 finalists: arms, seeds, nine rotations (90 x 8 cores, at most 4 h each)
+#   bash slurm/submit.sh v21-refit "A B" "0 1 2"    V2.1 finalists: refits on nine tools, a look at the test tools (10 x 8 cores)
 cd "$(dirname "$0")/.." || exit 2
 go=0; args=()
 for a in "$@"; do if [ "$a" = --go ]; then go=1; else args+=("$a"); fi; done
@@ -24,7 +29,17 @@ bench)   what="at most 8 core-hours, 0 GPU-hours"
 plan)    name=${2:?plan name}; n=${3:?number of elements}
          what="at most $((n * 32)) core-hours, 0 GPU-hours (limit of 4 h x 8 cores x $n elements)"
          cmd=(sbatch --job-name="mdrul-$name" --array="0-$((n - 1))%30" slurm/fits.sbatch "$name") ;;
-*)       sed -n 2,8p "$0"; exit 2 ;;
+v21-check) what="at most 8 core-hours, 0 GPU-hours"
+         cmd=(sbatch --job-name=mdrul-v21-check slurm/cpu.sbatch bash -c 'export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1; python -B scripts/build_manifest.py --check && python -B scripts/v21_ready.py --train && python -B scripts/run_tests.py v21 --jobs 8') ;;
+v21-bench) what="at most 8 core-hours, 0 GPU-hours"
+         cmd=(sbatch --job-name=mdrul-v21-bench --array=0-0 --time=01:00:00 --partition=cpu_short slurm/v21.sbatch 4 0 0 full) ;;
+v21-wave) w=${2:?wave}; what="at most 1280 core-hours, 0 GPU-hours (limit of 4 h x 8 cores x 40 elements); docs/V21_RUCHE.md has the expected cost"
+         cmd=(sbatch --job-name="mdrul-v21-wave$w" --array=0-39 slurm/v21.sbatch 4 0 "$w") ;;
+v21-arms) what="at most 2880 core-hours, 0 GPU-hours (limit of 4 h x 8 cores x 90 elements)"
+         cmd=(sbatch --job-name=mdrul-v21-final --array=0-89%45 slurm/v21.sbatch "${4:-9}" "${3:?seeds}" 0 ${2:?arms}) ;;
+v21-refit) what="at most 320 core-hours, 0 GPU-hours (limit of 4 h x 8 cores x 10 elements). This is a look at the test tools"
+         cmd=(sbatch --job-name=mdrul-v21-refit --array=0-9 slurm/v21.sbatch refit "${3:?seeds}" 0 ${2:?arms}) ;;
+*)       sed -n 2,13p "$0"; exit 2 ;;
 esac
 echo "cost: $what"
 printf 'command:'; printf ' %q' "${cmd[@]}"; echo

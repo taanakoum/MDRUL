@@ -159,11 +159,14 @@ def lowest_priority():
         raise OSError("cannot lower priority")
 
 
-def work(names, seeds, folds, rotations, free_gb=2.0, log=print, refit=False):
+def work(names, seeds, folds, rotations, free_gb=2.0, log=print, refit=False, only=None):
     """Goes through all jobs until every one is finished or has failed. A failed job is recorded and not repeated. refit:
-    afterwards all nine training tools predict the test tool, which is a look at an outer tool (docs/V21_DATA_EXPOSURE.md)."""
+    afterwards all nine training tools predict the test tool, which is a look at an outer tool (docs/V21_DATA_EXPOSURE.md).
+    only: these rotations; a cluster gives each computer its own, because locks hold on one computer only."""
     root, code = home(), store.code()
-    todo = [(a, s, f, f"inner{k}") for a in names for s in seeds for f in folds for k in range(rotations)]
+    if only and set(only) - set(range(rotations)):
+        raise ValueError(f"rotations {sorted(only)} of {rotations}")
+    todo = [(a, s, f, f"inner{k}") for a in names for s in seeds for f in folds for k in (only or range(rotations))]
     todo += [(a, s, f, "refit") for a in names for s in seeds for f in folds] if refit else []
     failed = 0
     while todo:
@@ -215,6 +218,7 @@ def main():
     p.add_argument("--seeds", type=int, nargs="*", default=[0])
     p.add_argument("--folds", type=int, nargs="*", default=list(range(10)))
     p.add_argument("--rotations", type=int, default=4, choices=(4, 9))
+    p.add_argument("--only", type=int, nargs="+", help="these rotations only")
     p.add_argument("--free-gb", type=float, default=2.0)
     p.add_argument("--refit", action="store_true")
     a = p.parse_args()
@@ -227,7 +231,7 @@ def main():
     torch.set_num_threads(1)
     lowest_priority()
     print(f"{len(names)} arms, code {store.code()[:12]}, commit {commit()}, process {os.getpid()}", flush=True)
-    sys.exit(bool(work(names, a.seeds, a.folds, a.rotations, a.free_gb, lambda m: print(time.strftime("%H:%M:%S"), m, flush=True), a.refit)))
+    sys.exit(bool(work(names, a.seeds, a.folds, a.rotations, a.free_gb, lambda m: print(time.strftime("%H:%M:%S"), m, flush=True), a.refit, a.only)))
 
 
 if __name__ == "__main__":
