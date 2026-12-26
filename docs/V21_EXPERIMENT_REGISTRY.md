@@ -142,3 +142,55 @@ Coverage of `ridge/seconds` is 0.82 for a nominal 0.90.
 - **Handbook:** 16.6.4. **Registered** 2026-12-26.
 - **Compared:** measured gains on the same tools, replays and queries by the full and by the compact teacher (rank correlation per
   source); usefulness learned from one teacher judged against gains of the other; computing time of both.
+
+## V21-N5 Is the forecast coherent, or only quiet?
+
+- **Handbook:** 16.6.5, 9.7. **Registered** 2026-12-26, before scoring.
+- **Paths:** `full`; its fixed-gain filter (M3, gain chosen on other tools); arms without revision terms, with the point penalty,
+  with unconditional transport, with the evidence-gated term.
+- **Compared at the same number of false warnings per tool** (threshold set on the other tools) and on the same queries: warning
+  delay, missed ends, implied-end steps of the updates with and without news, log score of each update against the transported
+  previous forecast, separately for informative and uninformative updates, zero drift and the Brier identity.
+- **Failure:** fewer revisions with a worse log score at informative updates.
+
+## V21-N6 What does the time-band adjustment add?
+
+- **Handbook:** 16.6.6, 8.9. **Registered** 2026-12-26.
+- **Compared on identical inputs:** `full`, no adjustment (`f1110`), one adjustment (`t_single`), global offsets (`t_global`), bounds 1
+  and 4, bands 20% earlier and later, temperature (scale fitted on other tools), smooth hazard reshaping, the discrete-time
+  hazard control and the refinement network of V21-K1.
+- **Reported:** log score, Brier score at 100, 300 and 600 s, number of tools and queries that end inside each band. The bands
+  are not chosen again after the shifted versions are seen.
+
+## V21-N7 How many new tools would confirm the main contrasts?
+
+- **Handbook:** 16.6.7. **Registered** 2026-12-26.
+- **Method:** per-tool paired differences of this study are resampled with the observed variance, a share of censored tools (0, 20%)
+  and a shift between operating strata (0, half a standard deviation); the effect is shrunk by 0, 25 and 50% because it was found
+  on the tools that chose it. Smallest number of tools with 80% power of a two-sided 5% signed-rank test, up to 200.
+
+## V21-Q1 Replacement decisions
+
+- **Handbook:** 14. **Registered** 2026-12-26, before scoring. Costs are illustrative units, not plant costs.
+- **Costs:** planned replacement 1, unplanned end c in (2, 5, 10, 20), reference 10; unused life costs 0 or 1 per mean life.
+- **Policies, decided at every pass end, first replacement ends the record:** age (best on the fit tools for that c), mean life,
+  mean forecast below 300 s, 20% quantile below 300 s, P(end within 300 s) of at least 1/c, the same with a threshold from 0.05
+  to 0.95 chosen on the other validation tools, risk before the next pass, estimated wear at the next pass of at least 110 um,
+  last measured wear plus the usual step (needs measurements). Replacement at once, and at the next pass end.
+- **Reported:** cost per lifecycle and per 1000 s cut, life used, missed ends, lead time, premature replacements, warnings.
+- **Abstention:** error against share of forecasts kept, ordered by interval width, distance from the fit tools, state entropy,
+  acquisition flags and (with several seeds) disagreement; threshold for 80% kept chosen on other tools.
+
+## V21-Q2 When is it worth taking a photo?
+
+- **Handbook:** 14.1. **Registered** 2026-12-26, before scoring.
+- **Response model:** wear below 60, 60 to 90, from 90 um, given the state before the photo; soft counts of the fit tools plus 0.5.
+- **Approximation:** the photo speaks about the state only. Component masses after the time-band adjustment, their own truncated
+  distributions; for a delay, transported by survival, the state moved by the fitted chain. Averaging over the results must give
+  back the forecast without a photo (tolerance 1e-9). The chain's own state masses are logged against the transported ones.
+- **Simulation:** a photo exists only where one was recorded; without a request neither tool nor chip photo reaches the network, and
+  the whole recording is replayed. Costs per photo 0.02, 0.05 and 0.1 of a planned replacement; delay 0 and 1 pass; at most
+  5 photos or no limit.
+- **Policies:** none, all, every fourth pass, interval width, risk between 0.5/c and 1/c, expected value. Bound: replacement at
+  the last pass before the end without any photo.
+- **Validation:** log score of the predicted wear class against its frequency; predicted against realized change of the 300 s risk.
