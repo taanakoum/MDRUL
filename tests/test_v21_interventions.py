@@ -1,4 +1,5 @@
 """Changing the gate, the deliveries and the information of a finished network (experiments V21-N1 to N3)."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -167,6 +168,29 @@ class Studies(unittest.TestCase):
         table = studies.over_tools([{U: got}, {U: got}])
         self.assertAlmostEqual(table["equal weights"]["nll"]["mean"], got["equal weights"]["nll"])
         self.assertEqual(table["equal weights"]["nll"]["tools"], 1)
+
+    def test_photos_on_request(self):
+        c = ready()
+        got = studies.photos(c, U, ratios=(5,), prices=(0.02,))
+        by = {(s["policy"], s["late"], s["limit"]): s for s in got["simulated"]}
+        self.assertEqual(by["none", 0, None]["photos"], [])
+        done = by["all", 0, None]
+        self.assertEqual(done["photos"], [op for op in got["times"] if done["op"] is None or op <= done["op"]])
+        self.assertLessEqual(len(by["width", 0, 5]["photos"]), 5)
+        np.testing.assert_allclose(np.sum(got["before"]["chance"], 1), 1)
+        # averaging over what a photo may show gives the forecast before it
+        np.testing.assert_allclose((np.array(got["before"]["chance"]) * got["before"]["risk_if"]).sum(1), got["before"]["risk"], atol=1e-9)
+        # with every photo this is the ordinary replay
+        o = iv.run(c, c.role.item(U, whole=True))[1]
+        q = c.role.item(U, whole=True).stream["query"]
+        risk = 1 - o["life"][0].sf(torch.tensor([300.0], dtype=torch.float64))[:, 0].numpy()[q]
+        np.testing.assert_allclose(got["before"]["risk"], risk, atol=1e-9)
+        end = {U: list(got["times"].values())[-3] + 1.0}
+        t = studies.photo_table({U: json.loads(json.dumps(got))}, end, {U: [1000.0, 1200.0]})
+        self.assertEqual(t["bound", None, None, 0, None, 0.0]["cost"], 1)
+        self.assertEqual(t["none", 5, 0.05, 0, None, 0.0]["photos"], 0)
+        k = studies.photo_check(got, {op: 50.0 + 3 * op for op in got["times"]})
+        self.assertEqual(k["n"], len(got["times"]))
 
     def test_repeats(self):
         r = studies.repeated(self.more)

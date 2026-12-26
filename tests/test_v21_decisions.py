@@ -140,7 +140,14 @@ class Photos(unittest.TestCase):
         self.assertEqual([e.op for e in some if e.key.endswith("/image")], [2, 5])
         self.assertEqual([e.op for e in some if e.key.endswith("/chip")], [2, 5])
         self.assertEqual(sum(e.query for e in some), sum(e.query for e in events))
+        reports = {e.op: e.report for e in some if e.query and e.report}
+        whole = {e.op: e.report for e in events if e.query and e.report}
+        self.assertEqual(reports.keys(), whole.keys())
+        for op, r in reports.items():
+            self.assertEqual(sum(k.startswith("chip:") for k in r.parents), int(op in (3, 6)))  # the chips of the pass before
+            self.assertTrue(all(whole[op].variants[ids] is v for ids, v in r.variants.items()))
         late = ins.without_photos(events, {2, 5}, late=1)
+        self.assertEqual({e.op: e.report.parents for e in late if e.query and e.report}, {op: r.parents for op, r in reports.items()})
         i = next(i for i, e in enumerate(late) if e.key.endswith("/image"))
         self.assertEqual((late[i].op, late[i].raw[0].capture), (3, events[[e.op for e in events if e.query].index(2) * 3].time))
         self.assertTrue(all(a.time <= b.time for a, b in zip(late, late[1:])))

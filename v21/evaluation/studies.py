@@ -1,4 +1,4 @@
-"""Experiments on finished networks: V21-N1 (gate), N2 (repeated sources), N3 (what identifies the speed).
+"""Experiments on finished networks: V21-N1 (gate), N2 (repeated sources), N3 (what identifies the speed), Q2 (photos on request).
 
   python -m v21.evaluation.studies full --seeds 0 --folds 0 1 --rotations 4
 
@@ -14,15 +14,18 @@ import numpy as np
 import torch
 from scipy.stats import spearmanr
 
-from v21.data.events import where
+from v21.data.events import NATURAL, where
+from v21.data import streams
+from v21.evaluation import inspection, policies, progression, records
 from v21.evaluation import interventions as iv
-from v21.evaluation import progression, records
 from v21.evaluation.factorial import contrast
 from v21.training import runs, store
+from v21.training.replays import Item
 from v21.training.crossfit import without_force
 from v21.training.usefulness import SUBSETS, shapley
 
 DRAWS, PASSES = 20, (8, 16, 24)
+PRICES, REFERENCE, FEW = (0.02, 0.05, 0.1), dict(ratio=10, price=0.05), 5
 
 
 def place(arm, seed, fold, k, rotations, code, root=None):
@@ -59,9 +62,69 @@ def study(course, validation, draws=DRAWS, passes=PASSES):
             op = next((v for v in there if v >= want), None)
             if op is not None and op < int(s["operation"].max()):
                 more[u]["deliveries"][op] = iv.movement(iv.deliveries(course, u, op), op)
+        if len(course.role.fit) and course.role.labels is not None:
+            more[u]["photos"] = photos(course, u)
         if course.net.design.nodes > 1 and not course.net.expects:
             more[u]["speeds"] = {k: np.asarray(v).tolist() for k, v in iv.speeds(course, u).items()}
     return rows, more
+
+
+class Requests:
+    """The network on a tool whose photos exist only after chosen passes. Replays are kept, because policies ask alike."""
+
+    def __init__(self, course, u):
+        self.course, self.u, self.events, self.memo = course, u, course.role.source.events(u, iv.Spec()), {}
+        rows, widths, gaps = [], [], []
+        for v in course.role.fit:  # the state just before each photo, and what the photo's measurement then said
+            i = course.role.item(v)
+            o, q = course.predictions([i])[1], i.stream["query"]
+            wear = {k.split("/")[0]: x for k, x in course.role.labels.wear.items()}
+            named = [str(e).split("/")[0] for e in np.array(i.stream["events"])[q]]
+            on = np.array([n in wear for n in named])
+            rows.append((o["state"]["gamma"][0][torch.from_numpy(q)].numpy()[on], np.array([wear[n] for n, x in zip(named, on) if x])))
+            lo, hi = o["life"][0].quantile([0.05, 0.95])[torch.from_numpy(q)].numpy().T
+            widths.append(np.median(np.log(hi / lo)))
+            gaps.append(np.median(np.diff(i.stream["time"][q])))
+        self.answer, self.width, self.gap = inspection.response(rows), float(np.mean(widths)), float(np.mean(gaps))
+
+    def __call__(self, events, late=0):
+        key = tuple(e.op for e in events if e.key.endswith("/image")), late
+        if key not in self.memo:
+            role, net = self.course.role, self.course.net
+            s = streams.stream(events, NATURAL, role.assets, role.source.texts)
+            n = len(s["time"])
+            x, o = iv.run(self.course, Item(self.u, iv.Spec(), s, role.anchors.trace(self.u, s), damage=np.full((n, 3), np.nan), twin=np.full(n, -1)))
+            life, post = o["life"][0], o["state"]["filtered"].posterior[0]
+            looks = {0: inspection.lookahead(life, self.answer)}
+            if late:
+                looks[1] = inspection.lookahead(life, self.answer, delay=self.gap, moves=inspection.state_moves(net, post, net.controls(x["b"])[0], self.gap))
+            lo, hi = life.quantile([0.05, 0.95]).numpy().T
+            self.memo[key] = dict(op=s["operation"], query=s["query"], time=s["time"], width=np.log(hi / lo), risk=1 - life.sf(torch.tensor([300.0], dtype=torch.float64))[:, 0].numpy(), looks=looks)
+        return self.memo[key]
+
+    def simulate(self, name, ratio, price, late, limit):
+        ask = {"none": lambda o, i: False, "all": lambda o, i: True, "every fourth": lambda o, i: o["op"][i] % 4 == 1, "width": lambda o, i: o["width"][i] > self.width,
+               "risk": lambda o, i: 0.5 / ratio <= o["risk"][i] < 1 / ratio,
+               "expected value": lambda o, i: inspection.value({k: v[i: i + 1] for k, v in o["looks"][late].items()}, ratio, price)[0] > 0}[name]
+        got = inspection.simulate(self.events, lambda ev: self(ev, late), ask, lambda o, i: o["risk"][i] >= 1 / ratio, late, limit)
+        return dict(policy=name, ratio=ratio, price=price, late=late, limit=limit, photos=got["photos"], op=got["op"], time=got["time"])
+
+
+def photos(course, u, ratios=policies.RATIOS, prices=PRICES):
+    """What every photo policy does with tool u, and what each photo was expected to show and to change. No outcome is read."""
+    r, out = Requests(course, u), []
+    for late, ratio in itertools.product((0, 1), ratios):
+        for name in ("none", "all", "every fourth", "width", "risk"):
+            out.append(r.simulate(name, ratio, None, late, None))
+        out += [r.simulate("expected value", ratio, p, late, None) for p in prices]
+    for name in ("every fourth", "width", "risk", "expected value"):
+        out.append(r.simulate(name, REFERENCE["ratio"], REFERENCE["price"], 0, FEW))
+    o = r(r.events)
+    ends = np.flatnonzero(o["query"])
+    after = [np.flatnonzero(o["op"] == o["op"][i])[-1] for i in ends]
+    look = o["looks"][0]
+    return dict(simulated=out, response=r.answer.tolist(), width=r.width, gap_s=r.gap, times={int(o["op"][i]): float(o["time"][i]) for i in ends},
+                before=dict(op=o["op"][ends].tolist(), chance=look["p"][ends].tolist(), risk_if=look["risk"][ends].tolist(), risk=o["risk"][ends].tolist(), risk_after=o["risk"][after].tolist()))
 
 
 def run(arm, seed, fold, k, rotations=4, root=None, code=None):
@@ -138,6 +201,37 @@ def over_tools(per_role):
         tools = sorted(d)
         out.setdefault(name, {})[k] = contrast([float(np.mean(d[u])) for u in tools], tools)
     return out
+
+
+def photo_table(numbers, ends, lives, known=None):
+    """{(policy, ratio, price paid, late, limit): costs}. numbers {tool: result of `photos`}; ends {tool: seconds}; lives {tool: lives of
+    its fit tools}. Policies without a price are charged each of the prices. The bound replaces at the last pass before the end."""
+    rows = {}
+    for u, p in numbers.items():
+        times, mean = {int(k): v for k, v in p["times"].items()}, float(np.mean(lives[u]))
+        for s in p["simulated"]:
+            for price in (s["price"],) if s["price"] is not None else PRICES:
+                for unused in (0.0, 1.0):
+                    rows.setdefault((s["policy"], s["ratio"], price, s["late"], s["limit"], unused), {})[u] = inspection.scored(s, times, ends[u], s["ratio"], price, mean, unused)
+        last = max([t for t in times.values() if t < ends[u]], default=None)
+        for unused in (0.0, 1.0):
+            rows.setdefault(("bound", None, None, 0, None, unused), {})[u] = inspection.scored(dict(photos=[], time=last), times, ends[u], 1, 0.0, mean, unused)
+    return {k: dict(policies.table(v), photos=float(np.mean([r["photos"] for r in v.values()]))) for k, v in rows.items()}
+
+
+def photo_check(p, wear, cuts=inspection.CUTS_UM):
+    """Was the expected photo the real one? Log score of the wear class against the classes' overall chances, and expected against
+    real change of the 300 s risk. wear {pass number: um} of the tool."""
+    b = p["before"]
+    on = [i for i, op in enumerate(b["op"]) if op in wear]
+    y = np.digitize([wear[b["op"][i]] for i in on], cuts)
+    chance, after = np.array(b["chance"])[on], np.array(b["risk_if"])[on]
+    plain = np.mean(p["response"], 0)
+    picked = after[np.arange(len(on)), y]
+    before, real = np.array(b["risk"])[on], np.array(b["risk_after"])[on]
+    return dict(n=len(on), log_score=float(-np.log(chance[np.arange(len(on)), y]).mean()), log_score_flat=float(-np.log(plain[y]).mean()),
+                expected_change=float(abs(picked - before).mean()), real_change=float(abs(real - before).mean()),
+                agreement=float(np.corrcoef(picked - before, real - before)[0, 1]) if np.ptp(picked - before) > 0 and np.ptp(real - before) > 0 else None)
 
 
 def repeated(numbers, relative=1e-6):

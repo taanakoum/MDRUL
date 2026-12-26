@@ -4,10 +4,12 @@ Before a photo exists only its possible results can be weighed: three wear class
 Each result re-weights the 36 components of the forecast. The components keep their masses after the time-band adjustment and
 their own truncated distributions, so averaging over the results gives back the forecast exactly; otherwise a photo could look
 valuable only because two different distributions were compared."""
+from dataclasses import replace
+
 import data.source  # noqa: F401
 import numpy as np
 import torch
-from wp05.replay import Event
+from wp05.replay import Event, Report
 
 from v21.evaluation import policies
 
@@ -97,7 +99,8 @@ def state_moves(net, posterior, controls, gap_s):
 # ---- a tool whose photos are taken only on request -------------------------------------------------------------------
 def without_photos(events, granted, late=0):
     """The recording if photos had been taken after the passes in `granted` only; a tool photo and its chip photo are one
-    inspection. late: they arrive with that many further passes, just before their ends."""
+    inspection. A report cannot mention chips nobody photographed, or not yet delivered. late: photos arrive with that many
+    further passes, just before their ends."""
     ends = [e for e in events if e.query]
     out = {id(e): [] for e in ends}
     first = []
@@ -110,12 +113,18 @@ def without_photos(events, granted, late=0):
                 out[id(ends[i])].append(Event(e.key, ends[i].op, ends[i].time, e.raw, e.report, query=False))
             else:
                 first.append(e)
-    result = []
+    result, there = [], set()
     for e in events:
         if e.query:
             result.extend(out[id(e)])
+            there.update(r.key for q in out[id(e)] for r in q.raw)
+            there.update(r.key for r in e.raw)
+            if e.report and not there.issuperset(e.report.parents):
+                left = tuple(k for k in e.report.parents if k in there)
+                e = replace(e, report=Report(e.report.key, left, {ids: v for ids, v in e.report.variants.items() if set(ids) <= set(left)}) if left else None)
             result.append(e)
         elif e in first or not e.key.endswith(("/image", "/chip")):
+            there.update(r.key for r in e.raw)
             result.append(e)
     return result
 
