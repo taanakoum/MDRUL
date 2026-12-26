@@ -94,7 +94,8 @@ def workshop(tools=4, seed=0, spread=0.3, rate=2.0, step_s=97.0, missing=0.25, n
                         v[1], on[1] = w.texts[f"force level {np.round(a[:, 1].mean(), 1)}"], True
                     if chip_:
                         v[2], on[2] = w.texts[f"chips look {np.round(chips[i - 1].mean(), 1)}"], True
-                    return Reading("T", key + "/report", t, payload("T", v[:1], np.ones(1, bool), slots=v, slot_on=on))
+                    numbers = dict(chips=np.r_[chips[i - 1], chips[i - 1] - np.median(chips[:min(i, 4)], 0)], chip_age=t - rows[i - 1][0]) if chip_ else {}
+                    return Reading("T", key + "/report", t, payload("T", v[:1], np.ones(1, bool), slots=v, slot_on=on, **numbers))
                 report = Report(key + "/report", (h,), {(h,): told(True, False)}) if chip is None else \
                     Report(key + "/report", (h, chip), {(h, chip): told(True, True), (h,): told(True, False), (chip,): told(False, True)})
             events.append(Event(key, i + 1, t, raw, report))

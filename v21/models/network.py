@@ -9,6 +9,7 @@ Order inside one pass over a batch of tools [B, L events]:
   pack, predict   120 numbers -> four experts around the physical forecast -> time bands
 `branch` repeats the last three from the previous forecast onwards with chosen sources withheld. No label enters anywhere.
 """
+import zlib
 from dataclasses import asdict, dataclass, replace
 
 import torch
@@ -18,7 +19,7 @@ from models.physical import PhysicalBypass
 from v21.data.streams import VERSIONS, take
 from v21.models import joint_filter
 from v21.models.emission import Bottleneck, Emission
-from v21.models.factors import CHIP_SLOT, FORCE_SLOT, TOKENS, Adapters, Factors, OperatingContext, cosine
+from v21.models.factors import CHIP_SLOT, FORCE_SLOT, TOKENS, Adapters, ChipNumbers, Factors, OperatingContext, cosine
 from v21.models.phase_generator import PhaseGenerator, kernel
 from v21.models.prognosis import SCALED, Experts, Prospective, Tilt, forecast
 from v21.models.progression import ClassMap, Progression, StateWear
@@ -37,13 +38,14 @@ class Design:
     queries: int = 4
     time_code: str = "log"          # log, time2vec
     mixer_start: float = 0.0
-    gate: str = "full"              # full, quality, utility, constant
+    gate: str = "full"              # full, quality, utility, constant, no_decay
     value: bool = True              # factor C: predicted usefulness enters the gate
     phases: tuple = (2, 2, 2, 1)
     nodes: int = 9
     proportional: bool = False
     controls: str = "none"          # none, regime (V21-D3)
     observation: int = 16
+    compress: str = "learned"       # learned, pca (6.3)
     inflate: bool = True
     shift: bool = True
     progression: bool = True        # factor B, with nodes
@@ -52,11 +54,15 @@ class Design:
     anchor: str = "ridge"           # ridge (factor A on), age (off), none (direct control)
     correction_gate: bool = True
     experts: str = "state"          # state, single, free
+    speeds: str = "nodes"           # nodes: a forecast per speed node, then their mixture; moments: one forecast from its mean and spread
     tilt: str = "bands"             # bands (factor D on), none (off), single, global
     tilt_bound: float = 2.0
     edges: tuple = (100.0, 300.0, 600.0)
     prospective: bool = False       # auxiliary absolute endpoint of handbook 9.7
     bypass: bool = True
+    chips: str = "clause"           # clause; numbers: the chip photo's statistics in place of the sentence about them (4.4)
+    decoder: str = "states"         # what an observation is judged against: "states"; "wear": also the wear expected by then;
+    #                                 "factored": that wear for the one direction of the observation that follows it (7.9)
 
     def off(self, **k):
         return replace(self, **k)
@@ -77,26 +83,29 @@ def put(shape, where, value):
 
 class Network(nn.Module):
     def __init__(self, design, facts):
-        """facts: numbers fitted on the fit tools (typical gap, life, wear scales); no tool is named in the network."""
+        """facts: numbers fitted on the fit tools (typical gap, life, wear scales); no tool is named in the network.
+        Every part draws its start from the seed and its own name, so arms start alike in all parts they share."""
         super().__init__()
         d = self.design = design
-        self.facts = dict(facts)
-        self.adapters, self.factors, self.operating = Adapters(), Factors(d.factors), OperatingContext()
-        self.bypass = PhysicalBypass("relative")
-        self.bottleneck, self.emission = Bottleneck(d.observation), Emission(d.observation, inflate=d.inflate, shift=d.shift)
-        self.bridge = nn.Linear(d.observation, 16) if d.observation != 16 else nn.Identity()
-        self.generator = PhaseGenerator(facts["life_s"], d.phases, proportional=d.proportional)
-        self.grid = SpeedGrid(d.nodes)
-        self.gates = Gates(facts["gap_s"])
-        self.unimodal = family_nets(32, 16, 2)
-        self.attention = RootAttention(d.attention, d.queries, d.time_code, mixer_start=d.mixer_start)
-        self.progression = Progression(facts["first_wear"], facts["rate"], facts["step"], facts["wear_sd"], d.offsets)
-        self.state_wear, self.classes = StateWear(facts["wear_mean"], facts["wear_sd"]), ClassMap(d.ordered_classes)
-        anchored = d.anchor != "none"
-        self.provisional = Experts(1, d.correction_gate, anchored)
-        self.experts = Experts(1 if d.experts == "single" else 4, d.correction_gate, anchored)
-        self.free_gate = nn.Linear(64, 4) if d.experts == "free" else None
-        self.tilt = None if d.tilt == "none" else Tilt(d.tilt, d.tilt_bound, d.edges)
+        self.facts, anchored, base = dict(facts), d.anchor != "none", int(torch.randint(2**31, (1,)))
+        for name, make in dict(
+                adapters=Adapters, factors=lambda: Factors(d.factors), operating=OperatingContext, bypass=lambda: PhysicalBypass("relative"),
+                chip_numbers=ChipNumbers if d.chips == "numbers" else None,
+                bottleneck=lambda: Bottleneck(d.observation, d.compress == "pca"),
+                emission=lambda: Emission(d.observation, inflate=d.inflate, shift=d.shift, decoder=d.decoder),
+                bridge=lambda: nn.Linear(d.observation, 16) if d.observation != 16 else nn.Identity(),
+                generator=lambda: PhaseGenerator(facts["life_s"], d.phases, proportional=d.proportional), grid=lambda: SpeedGrid(d.nodes),
+                gates=lambda: Gates(facts["gap_s"]), unimodal=lambda: family_nets(32, 16, 2),
+                attention=lambda: RootAttention(d.attention, d.queries, d.time_code, mixer_start=d.mixer_start),
+                progression=lambda: Progression(facts["first_wear"], facts["rate"], facts["step"], facts["wear_sd"], d.offsets),
+                state_wear=lambda: StateWear(facts["wear_mean"], facts["wear_sd"]), classes=lambda: ClassMap(d.ordered_classes),
+                provisional=lambda: Experts(1, d.correction_gate, anchored),
+                experts=lambda: Experts(1 if d.experts == "single" else 4, d.correction_gate, anchored),
+                free_gate=(lambda: nn.Linear(64, 4)) if d.experts == "free" else None,
+                tilt=None if d.tilt == "none" else lambda: Tilt(d.tilt, d.tilt_bound, d.edges)).items():
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(base + zlib.crc32(name.encode()))
+                setattr(self, name, None if make is None else make())
         self.prospective = Prospective(self.experts, self.tilt, self.free_gate, d.observation) if d.prospective else None
         self.register_buffer("aux_mean", torch.zeros(120))
         self.register_buffer("aux_sd", torch.ones(120))
@@ -104,6 +113,10 @@ class Network(nn.Module):
         self.register_buffer("regime_sd", torch.ones(3, dtype=torch.float64))
         self.register_buffer("filtering", torch.tensor(False))   # False until P5 has fitted the state model
         self.register_buffer("experts_on", torch.tensor(False))  # False until P7: the provisional single head answers
+        if d.decoder != "states":
+            if not d.progression or d.prospective:
+                raise ValueError("this decoder needs the wear memory, and is not combined with the prospective arm")
+            self.register_buffer("expecting", torch.tensor(False))  # False until P6w: measurements are judged by state alone
 
     @torch.no_grad()
     def fit_inputs(self, by_tool):
@@ -115,6 +128,8 @@ class Network(nn.Module):
         a["text"].fit({u: (b["slots"][on[u]], b["slot_mask"][on[u]][..., None]) for u, b in by_tool.items()}, units)
         a["physical"].fit({u: (b["physical"][on[u]], b["physical"][on[u]].isfinite()) for u, b in by_tool.items()}, units)
         self.bypass.fit(by_tool, units)
+        if self.chip_numbers is not None:
+            self.chip_numbers.scale.fit({u: (b["chips"][on[u]], b["chips"][on[u]].isfinite()) for u, b in by_tool.items()}, units)
         self.gates.fit_quality([b["quality"][on[u]] for u, b in by_tool.items()])
         r = torch.stack([torch.stack([torch.nanmean(b["regime"][on[u]], 0), torch.nanmean(b["regime"][on[u]].square(), 0)]) for u, b in by_tool.items()])
         mean = torch.nanmean(r[:, 0], 0)
@@ -144,17 +159,27 @@ class Network(nn.Module):
     def words(self, x, mask):
         """Report clauses [N, 4, 1024]. The force clause belongs to the force recording, so the report's summary leaves it out."""
         t, k = self.adapters.text(x, mask)
-        return t, k, self.adapters.pooled(2, t, k & (torch.arange(4) != FORCE_SLOT))
+        elsewhere = [FORCE_SLOT] if self.chip_numbers is None else [FORCE_SLOT, CHIP_SLOT]
+        return t, k, self.adapters.pooled(2, t, k & ~torch.isin(torch.arange(4), torch.tensor(elsewhere)))
 
     def split(self, m, z, pooled, on):
         """Shared, private and context parts of one family: of its summary [..., 64] and of its tokens [..., T, 64]."""
         s, v, c = (x * on[..., None] for x in self.factors(m, pooled))
         return (s, v, c, *self.factors.tokens(m, z))
 
+    def report(self, b, part, mask):
+        """The arm that reads the chip photo as numbers: they take the place of its clause, with the same source and mask."""
+        if self.chip_numbers is None:
+            return part
+        s, v, c, shared, private = part
+        x, chip = self.chip_numbers(b["chips"], b["chip_age"], mask[..., CHIP_SLOT]), (torch.arange(4) == CHIP_SLOT)[:, None]
+        return s + x, v, c, torch.where(chip, x[..., None, :], shared), private * ~chip
+
     def encode(self, b, hide=None):
         z, mask, pooled = self.tokens(b, hide)
         fresh = b["fresh"] & b["valid"][..., None]
         parts = [self.split(m, z[..., CUT[m]: CUT[m + 1], :], pooled[..., m, :], fresh[..., m]) for m in range(3)]
+        parts[2] = self.report(b, parts[2], mask[..., 25:])
         s, v, c = (torch.stack([p[i] for p in parts], 2) for i in range(3))
         previous = b["memory"][..., 0]
         known = fresh & (previous >= 0)
@@ -175,7 +200,7 @@ class Network(nn.Module):
             on = b["alt_mask"][..., a, :].any(-1) & b["valid"]
             t, k, p = self.words(torch.cat((b["slots"][on][:, :3], b["alt_status"][on][:, [a]]), 1), b["alt_mask"][on][:, a])
             t, k, p = put((4, 64), on, t), put((4,), on, k), put((64,), on, p)
-            s, v, c, st, vt = self.split(2, t, p, on)
+            s, v, c, st, vt = self.report(b, self.split(2, t, p, on), k)
             known = on & (previous >= 0)
             row = dict(shared_tokens=st, private_tokens=vt, token_mask=k, s=s, v=v, c=c, pooled=p, quality=b["alt_quality"][..., a, :],
                        unconsumed=b["alt_unconsumed"][..., a], novelty=torch.where(known, 1 - cosine(s, take(e["s"][:, :, 2], previous)), 0.0),
@@ -201,11 +226,14 @@ class Network(nn.Module):
 
     def observe(self, e, now):
         """83 numbers from direct measurements only -> 16. A report never reaches the likelihood (handbook 6.5)."""
+        return put((self.design.observation,), now["any"], self.bottleneck(self.measurement(e, now)[now["any"]]))
+
+    def measurement(self, e, now):
+        """[..., 83] what an update of the state may read."""
         j = now["on"].float()
         w = (now["weight"] / now["weight"].sum(-1, keepdim=True).clamp_min(EPS)).float()
         h = (w[..., None] * e["s"][..., :2, :]).sum(-2)
-        x = torch.cat((h, (e["v"][..., :2, :] * j[..., None]).flatten(-2), torch.zeros_like(h[..., :16]), j, torch.zeros_like(j[..., :1])), -1)
-        return put((self.design.observation,), now["any"], self.bottleneck(x[now["any"]]))
+        return torch.cat((h, (e["v"][..., :2, :] * j[..., None]).flatten(-2), torch.zeros_like(h[..., :16]), j, torch.zeros_like(j[..., :1])), -1)
 
     def controls(self, b):
         """Settings that governed each interval. "none": the release records none, so their effect is held at zero."""
@@ -213,8 +241,8 @@ class Network(nn.Module):
             return ((b["regime"] - self.regime_mean) / self.regime_sd).nan_to_num(0.0)
         return torch.zeros((*b["valid"].shape, 3), dtype=torch.float64)
 
-    def state(self, v, now, b):
-        """The filter. v is what `observe` returned, detached by the caller where the likelihood may not shape it."""
+    def moves(self, b):
+        """Rates and transition kernels of every event: they depend on time and speed, not on what was measured."""
         speeds, d = self.grid.speeds(), len(self.grid)
         c = self.controls(b)
         t = self.generator.transient(c[:, :, None], speeds) if self.design.controls == "regime" else \
@@ -224,10 +252,48 @@ class Network(nn.Module):
         k = torch.eye(j, dtype=torch.float64).expand(*b["valid"].shape, d, j, j)
         if moving.any():
             k = k.clone().index_put((moving,), kernel(t[moving], b["gap"][moving][:, None].expand(-1, d)))
-        log_b = self.emission(v, now["pattern"], now["quality"])
-        start = joint_filter.initial(self.grid.log_weight, j, len(v))
+        return t, k
+
+    def state(self, v, now, b, level=None, moves=None):
+        """The filter. v is what `observe` returned, detached by the caller where the likelihood may not shape it. level
+        [B, L, D]: wear expected before each measurement, for the decoders that use it."""
+        t, k = self.moves(b) if moves is None else moves
+        log_b = self.emission(v, now["pattern"], now["quality"], level=level)
+        start = joint_filter.initial(self.grid.log_weight, t.shape[-1], len(v))
         f = joint_filter.run(start, k, log_b, self.generator.state, now["any"], b["valid"])
         return dict(filtered=f, kernels=k, transient=t, log_emission=log_b, start=start, **self.summary(f.posterior))
+
+    @property
+    def expects(self):
+        return self.design.decoder != "states" and bool(self.expecting)
+
+    def standard(self, level):
+        """Expected wear in SDs of measured wear, without gradients: the likelihood may not shape the wear memory."""
+        return ((level.detach() - self.facts["wear_mean"]) / self.facts["wear_sd"]).double()
+
+    @torch.no_grad()
+    def expected(self, e, v, now, b, value=None, tolerance=1e-4):
+        """[B, L, D] wear that the memory of each speed expects before the measurements of every event.
+
+        The state at an event needs the expected wear, which needs the reading at earlier events, which needs the state
+        before them. Everything looks backwards, so repeating the pass settles event by event; the values are those of a
+        strict event-by-event computation in evaluation mode, to `tolerance` micrometres."""
+        was = {m: m.training for m in self.modules()}
+        self.eval()
+        try:
+            moves, idx = self.moves(b), self.index(b)
+            level = torch.full((*b["valid"].shape, len(self.grid)), float(self.facts["wear_mean"]))
+            for _ in range(b["valid"].shape[1] + 1):
+                s = self.state(v, now, b, self.standard(level), moves)
+                r = self.read(e, b["time"], idx, self.summary(s["filtered"].prior)["gamma"], value, on=b["valid"])
+                new = self.progress(v, r, s["node"], now["any"], b)["prior_level"]
+                moved, level = float((new - level).abs()[b["valid"]].max()), new
+                if moved <= tolerance:
+                    return level
+            raise ArithmeticError("the expected wear did not settle")
+        finally:
+            for m, on in was.items():
+                m.training = on
 
     def summary(self, joint):
         """What the readouts see of a joint mass [..., D, J]."""
@@ -284,11 +350,11 @@ class Network(nn.Module):
             fast = first(fast, self.gates.fast[2](torch.cat((cs, g[..., 2, :], measured), -1))[..., 0])
             age, s, available = first(age, c_age), first(s, cs), first(available, torch.ones_like(stand_in))
         kind, use = self.design.gate, zero
-        if kind in ("full", "quality"):
+        if kind in ("full", "quality", "no_decay"):
             use = use + torch.log(r + EPS)
-        if kind != "constant":
+        if kind not in ("constant", "no_decay"):
             use = use + torch.log(self.gates.freshness(age).exp() + EPS)
-        if kind in ("full", "utility"):
+        if kind in ("full", "utility", "no_decay"):
             use = use + fast.clamp(-3, 3)
             if value is not None:
                 use = use + (value / self.gates.value_scale).clamp(-3, 3)
@@ -434,6 +500,9 @@ class Network(nn.Module):
         """Distribution of the remaining life. s: state summary whose macro mass weights the experts. part: the module whose
         experts, tilt and free gate answer; the network's own unless the prospective arm asks."""
         own, part = bool(self.experts_on), self if part is None else part
+        if self.design.speeds == "moments":  # the column "speed of this node" becomes the mean speed
+            x = (s["node"].to(x.dtype)[..., None] * x).sum(-2, keepdim=True)
+            s = dict(s, macro=s["macro"].sum(-2, keepdim=True), node=s["node"].sum(-1, keepdim=True))
         q = (part.experts if own else self.provisional)(self.scale(x), evidence, base)
         node = s["node"].clamp_min(1e-300).log()[..., None]
         if q["mu"].shape[-1] == 1:
@@ -492,7 +561,8 @@ class Network(nn.Module):
         v = self.observe(e, now)
         idx = self.index(b)
         blind = not bool(self.filtering)
-        s = state if state is not None else self.blind(b["valid"].shape) if blind else self.state(v.detach() if detach_state else v, now, b)
+        level = self.standard(self.expected(e, v, now, b, value)) if self.expects and state is None else None
+        s = state if state is not None else self.blind(b["valid"].shape) if blind else self.state(v.detach() if detach_state else v, now, b, level)
         prior = s["gamma"] if blind else self.summary(s["filtered"].prior)["gamma"]
         r = self.read(e, b["time"], idx, prior, value, keep_weights=keep_weights, on=b["valid"]) if read is None else read
         p = self.progress(v, r, s["node"], now["any"], b) if self.design.progression else None
@@ -502,7 +572,7 @@ class Network(nn.Module):
         wear_x = torch.cat((r["h"], self.bridge(v) * now["any"][..., None], bypass, s["gamma"].float()), -1)
         state_wear, residual = self.state_wear(wear_x, s["gamma"])
         return dict(out, encoded=e, v=v, now=now, state=s, read=r, wear=p, used=self.classes(s["gamma"]), state_wear=state_wear, wear_residual=residual,
-                    x=x, evidence=evidence, bypass=bypass, prior=prior)
+                    x=x, evidence=evidence, bypass=bypass, prior=prior, expected=level)
 
     def branch(self, b, o, keep, base, value=None, tilted=True, feed=False, bank=None):
         """The forecast at every pass end if some of what arrived since the previous forecast had not (handbook 6.9, 9.6).
@@ -527,16 +597,21 @@ class Network(nn.Module):
             s = self.blind(at.shape)
             prior_gamma = s["gamma"]
         else:
-            log_all = self.emission(v, now["pattern"], now["quality"]) if partial else s0["log_emission"]
+            log_all = self.emission(v, now["pattern"], now["quality"]) if partial and not self.expects else s0["log_emission"]
+            if self.expects:
+                wear = self.levels(b, o, v, now)
             mass = torch.where((at >= 0)[..., None, None], take(s0["filtered"].posterior, at), s0["start"][:, None])
             prior = mass
             for j in range(seg.shape[-1]):
                 i = seg[..., j]
                 moved = torch.einsum("bndl,bndlk->bndk", mass, take(s0["kernels"], i))
                 moved = moved / moved.sum((-1, -2), keepdim=True).clamp_min(1e-300)
-                lb = take(log_all, i)
-                like = torch.where(take(now["any"], i)[..., None], (lb - lb.amax(-1, keepdim=True)).exp(), 1.0)[..., self.generator.state]
-                new = moved * like[..., None, :]
+                if self.expects:
+                    lb = self.emission(take(v, i), take(now["pattern"], i), take(now["quality"], i), level=self.standard(wear[j]))
+                else:
+                    lb = take(log_all, i)[..., None, :]
+                like = torch.where(take(now["any"], i)[..., None, None], (lb - lb.amax((-1, -2), keepdim=True)).exp(), 1.0)[..., self.generator.state]
+                new = moved * like
                 there = (i >= 0)[..., None, None]
                 prior = torch.where((i == here)[..., None, None], moved, prior)
                 mass = torch.where(there, new / new.sum((-1, -2), keepdim=True).clamp_min(1e-300), mass)
@@ -580,6 +655,22 @@ class Network(nn.Module):
         pair = b["pair_seen"] if keep[1] else take(b["pair_seen"], at) & (at >= 0)
         x, evidence = self.pack(b["time"], b["gap"], v, now, self.change(v, o["v"], now, b, b["same_pattern"]), r, s, p, bypass, base, pair)
         return dict(self.predict(x, evidence, s, base, tilted), state=s, read=r, wear=p, x=x, evidence=evidence, prior=prior_gamma, bank=bank)
+
+    @torch.no_grad()
+    def levels(self, b, o, v, now):
+        """Wear expected before each event since the previous forecast, on the way a branch takes: a list of [B, L, D]."""
+        at, seg, w0, prog, obs, out = b["last_query"], b["segment"], o["wear"], self.progression, self.bridge(v), []
+        speeds, there = self.speeds(len(self.grid)), (at >= 0)[..., None]
+        first = prog.initial(len(v), len(speeds))
+        hidden = torch.where(there[..., None], take(w0["hidden"], at), first[0][:, None])
+        level = torch.where(there, take(w0["level"], at), first[1][:, None])
+        for j in range(seg.shape[-1]):
+            i = seg[..., j]
+            g, context = take(b["gap"], i), o["read"]["measured"]
+            before = torch.where((i >= 0)[..., None], prog.advance(level, prog.rate(hidden, context, speeds), g), level)
+            out.append(before)
+            hidden, level = prog.update(hidden, before, take(o["read"]["h"], i), take(obs, i), context, speeds, g, (i >= 0) & take(now["any"], i))
+        return out
 
     def describe(self):
         count = lambda m: 0 if m is None else sum(p.numel() for p in m.parameters())  # noqa: E731

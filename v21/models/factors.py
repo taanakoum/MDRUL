@@ -2,7 +2,7 @@
 import torch
 from torch import nn
 from torch.nn import functional as F
-from wp04.adapters import TokenAdapters
+from wp04.adapters import CoordinateScale, TokenAdapters
 
 from data.release import ROOT  # noqa: F401  (vendor path is set up on import)
 
@@ -82,6 +82,20 @@ class Adapters(TokenAdapters):
         score = (tokens @ self.pool[family].T / 8).masked_fill(~mask[..., None], -torch.inf)
         w = torch.nan_to_num(torch.softmax(score, -2))  # a row without tokens gives zeros, not NaN
         return torch.einsum("ntq,ntd->nqd", w, tokens).mean(-2)
+
+
+class ChipNumbers(nn.Module):
+    """Control of handbook 4.4: the chip photo as eight numbers with flags and an age, 17 -> 16 -> 32, in place of its clause."""
+
+    def __init__(self):
+        super().__init__()
+        self.scale = CoordinateScale(8)
+        self.net = start(nn.Sequential(nn.Linear(17, 16), nn.GELU(), nn.Linear(16, 32)))
+
+    def forward(self, values, age, on):
+        known = values.isfinite() & self.scale.known & on[..., None]
+        x = torch.cat((self.scale(values.nan_to_num(0.0), known), known.to(values.dtype), torch.log1p(age / 100)[..., None].to(values.dtype)), -1)
+        return self.net(x) * on[..., None]
 
 
 class Factors(nn.Module):

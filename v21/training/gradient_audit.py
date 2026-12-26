@@ -36,6 +36,21 @@ def conflicts(net, terms, weights):
     return out
 
 
+def projected(net, terms, weights):
+    """Zero in value; its gradient replaces the sum of the task gradients on the shared parameters by the average of their
+    projections, tasks in random order. The likelihood of the measurements is no task here: it reaches only the state model."""
+    g = {k: v for k, v in gradients(net, terms, weights).items() if k != "transition"}
+    if len(g) < 2:
+        return torch.zeros((), dtype=torch.float64)
+    names = list(g)
+    order = {a: [b for b in (names[i] for i in torch.randperm(len(names)).tolist()) if b != a] for a in names}
+    delta, out, at = project(g, order) - sum(g.values()), 0.0, 0
+    for _, p in shared(net):
+        d = delta[at: at + p.numel()].view_as(p).to(p.dtype)
+        out, at = out + (d * (p - p.detach())).sum().double(), at + p.numel()
+    return out
+
+
 def project(g, order, eps=1e-12):
     """PCGrad: each task's gradient without its component against the other tasks' original gradients. g {task: vector};
     order {task: other tasks in random order}. Returns the average."""

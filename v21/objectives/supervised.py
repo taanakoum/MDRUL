@@ -131,8 +131,9 @@ def classes(o, y, b, weight):
     return reduce(-torch.where(y["used"] > 0.5, p.log(), torch.log1p(-p)), on, weight)
 
 
-def sequence(s, b, end, net, n_fit, only=None):
+def sequence(s, b, end, net, n_fit, only=None, exact=False):
     """L5: length-normalized likelihood of the fresh measurements and the endpoint, plus the weak priors of handbook 10.4.
+    exact: the joint likelihood of the whole recording, without that normalization (7.6).
 
     end: tensors kind, gap, lower, upper per stream. only: which streams count (the undamaged ones)."""
     f, valid = s["filtered"], b["valid"]
@@ -140,7 +141,7 @@ def sequence(s, b, end, net, n_fit, only=None):
     last = n - 1
     t = s["transient"][torch.arange(len(n)), last]
     log_end = joint_filter.tail(f.final, t, end["kind"], end["gap"], end["lower"], end["upper"])
-    each = -(f.log_step.sum(1) / n + log_end)
+    each = -(f.log_step.sum(1) / (1 if exact else n) + log_end)
     only = torch.ones(len(n), dtype=torch.bool) if only is None else only
     data = each[only].mean()
     e = net.emission
@@ -265,10 +266,11 @@ def trapezoid(grid=GRID_S):
     return r, v / v.sum()
 
 
-def evidence(u, r, new, scale):
-    """I_t: 1 - prod(1 - r (1 - exp(-u+ / s))) over sources that arrived since the previous forecast."""
-    gain = r.double() * -torch.expm1(-u.double().clamp_min(0) / scale)
-    return 1 - torch.where(new, 1 - gain, 1.0).prod(-1)
+def evidence(u, r, new, scale, largest=False):
+    """I_t: 1 - prod(1 - r (1 - exp(-u+ / s))) over sources that arrived since the previous forecast. largest: only the
+    strongest source counts, so related sources cannot add up."""
+    gain = torch.where(new, r.double() * -torch.expm1(-u.double().clamp_min(0) / scale), 0.0)
+    return gain.amax(-1) if largest else 1 - (1 - gain).prod(-1)
 
 
 def distance(a, b, grid=GRID_S):

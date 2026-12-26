@@ -22,7 +22,8 @@ from v21.training.replays import Replays, collate, monitor_views
 SUBSETS = list(itertools.product((True, False), repeat=3))
 CEILING, REPLAYS = 25, 6
 # fixed lengths of a teacher's stages: it may not choose them by looking at the tool it is meant to judge
-TEACHER = dict(P1=12, P2=10, P3=8, P4=15, P5a=15, P5b=20, P6=12, P7=15)
+LIGHT = dict(factors="single", attention="latest", queries=1, phases=(1, 1, 1, 1), nodes=1, experts="single", progression=False, decoder="states")
+TEACHER = dict(P1=12, P2=10, P3=8, P4=15, P5a=15, P5b=20, P6=12, P6w=12, P7=15)
 
 
 def extras(net, b, base, o):
@@ -62,14 +63,52 @@ class Scorer(nn.Module):
     def __init__(self, net):
         super().__init__()
         self.net = copy.deepcopy(net).eval().requires_grad_(False)
+        # sizes of change that fit tools show from one capture to the next: force and photo, each position and all together
+        self.register_buffer("levels", torch.zeros(2, 5, 101, dtype=torch.float64))
+        self.register_buffer("support", torch.zeros(2, 5))
+
+    @staticmethod
+    def change(b, e):
+        """[B, L, 2] distance to the same source's previous capture, NaN where there is none; and its position on the tool."""
+        previous = b["memory"][..., :2, 0]
+        s = e["s"][..., :2, :]
+        index = (torch.arange(len(s)).view(-1, 1, 1), previous.clamp_min(0), torch.arange(2))
+        size = (s - s[index]).norm(dim=-1).double()
+        known = b["fresh"][..., :2] & b["valid"][..., None] & (previous >= 0)
+        return torch.where(known, size, torch.nan), torch.stack((b["block"], b["block_of"][..., 1]), -1).clamp_min(0)
+
+    @torch.no_grad()
+    def fit_change(self, batches):
+        """batches: undamaged streams of the fit tools."""
+        size, place = (torch.cat([v.flatten(0, 1) for v in x]) for x in zip(*(self.change(b, self.net.encode(b)) for b in batches)))
+        for m in range(2):
+            for k in range(5):  # 0: every position together
+                v = size[:, m][size[:, m].isfinite() & ((place[:, m] == k) | (k == 0))]
+                self.support[m, k] = len(v)
+                if len(v):
+                    self.levels[m, k] = torch.quantile(v, torch.linspace(0, 1, 101, dtype=torch.float64))
+
+    def surprise(self, b, e, r):
+        """max of r n over fresh direct sources with integrity of at least 0.8; n is the percentile of the change among fit
+        tools at the same position, or over all positions with fewer than 20 of them (handbook 9.7)."""
+        size, place = self.change(b, e)
+        out = torch.zeros(size.shape[:2], dtype=torch.float64)
+        for m in range(2):
+            k = torch.where(self.support[m][place[..., m]] >= 20, place[..., m], 0)
+            n = (size[..., m, None] >= self.levels[m][k]).double().sum(-1).sub(1).clamp(0, 100) / 100
+            on = size[..., m].isfinite() & (r[..., m] >= 0.8) & (self.support[m, 0] >= 20)
+            out = torch.where(on, torch.maximum(out, r[..., m].double() * n), out)
+        return out
 
     def value(self, x):
         return torch.cat([f(x[..., m, :]) for m, f in enumerate(self.net.gates.value)], -1)
 
-    def forward(self, b, base):
-        o = self.net(b, base, tilted=False)
+    def forward(self, b, base, net=None):
+        """net: another network whose features the value networks read instead of the snapshot's."""
+        net = self.net if net is None else net
+        o = net(b, base, tilted=False)
         new = independent(b, o["encoded"])
-        return dict(value=self.value(features(self.net, b, base, o)) * new, trust=o["read"]["r"])
+        return dict(value=self.value(features(net, b, base, o)) * new, trust=o["read"]["r"], surprise=self.surprise(b, o["encoded"], o["read"]["r"]))
 
 
 def shapley(cost):
@@ -122,8 +161,11 @@ def teacher(course, u):
     from v21.training.stages import Course
 
     role, rest = course.role, [v for v in course.role.fit if v != u]
-    apart = Replays(role.source, rest, restrict(role.labels, rest, role.source.series), role.kind, role.seed, role.size, role.noise)
-    t = Course(apart, (), replace(course.design, value=False, tilt="none", prospective=False), course.seed, course.how, TEACHER, log=lambda *_: None, disk=course.disk)
+    apart = Replays(role.source, rest, restrict(role.labels, rest, role.source.series), role.kind, role.seed, role.size, role.noise, role.families, role.inputs)
+    design, how = replace(course.design, value=False, tilt="none", prospective=False), course.how
+    if how.teacher == "light":
+        design, how = replace(design, **LIGHT), replace(how, pretrain=replace(how.pretrain, stages=()))
+    t = Course(apart, (), design, course.seed, how, TEACHER, log=lambda *_: None, disk=course.disk)
     t.run(until="P7")
     return t
 
@@ -156,6 +198,7 @@ def fit(course, log=None):
     """Returns the scorer and a report. The monitor's rows come from the course's own P7 network, which never saw it."""
     net, role = course.net, course.role
     scorer = Scorer(net)
+    scorer.fit_change([collate([role.item(u)])["b"] for u in role.fit])
     rows = {u: course.cached(f"usefulness-{u}", lambda u=u: excluded_rows(course, u)) for u in role.fit}
     gains = torch.cat([r["gain"][r["on"]] for r in rows.values()])
     limits = tuple(torch.quantile(gains, torch.tensor([0.01, 0.99], dtype=torch.float64)).tolist())
@@ -169,7 +212,8 @@ def fit(course, log=None):
 
     def error(d, units=None):
         w = d["w"] if units is None else d["w"] * torch.isin(d["unit"], units)[:, None]
-        each = loss.huber((scorer.value(d["x"]).double() - d["gain"].clamp(*limits)) / scale)
+        u = scorer.value(d["x"]).double()
+        each = 0.5 * ((u - d["gain"]) / scale).square() if course.how.gains == "mean" else loss.huber((u - d["gain"].clamp(*limits)) / scale)
         parts = [(w[:, m] * each[:, m]).sum() / w[:, m].sum() for m in range(3) if w[:, m].sum() > 0]
         return torch.stack(parts).mean() if parts else None
     nets = scorer.net.gates.value.requires_grad_(True)
@@ -191,7 +235,7 @@ def fit(course, log=None):
             u = scorer.value(d["x"]).double()
             out[name] = [dict(source=s, rows=int(d["on"][:, m].sum()), mean_gain=weighted(d["gain"][:, m], d["w"][:, m]), error=weighted((u - d["gain"])[:, m].abs(), d["w"][:, m]),
                               error_of_zero=weighted(d["gain"][:, m].abs(), d["w"][:, m])) for m, s in enumerate(("force", "photo", "chip"))]
-    out.update(scale=scale, limits=limits)
+    out.update(scale=scale, limits=limits, change_support=scorer.support.tolist())
     return scorer, out
 
 

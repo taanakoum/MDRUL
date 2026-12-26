@@ -74,8 +74,10 @@ class StateWear(nn.Module):
         residual = out - shared
         return self.center + self.scale * (gamma.to(out.dtype) * (self.level + shared + residual)).sum(-1), residual
 
-    def order_penalty(self, margin=0.05):
-        return (margin + self.level[:-1] - self.level[1:]).clamp_min(0).mean()
+    def order_penalty(self, residual=None, margin=0.05):
+        """residual [..., 4]: judge every event's four readings instead of the four levels alone."""
+        a = self.level if residual is None else self.level + residual
+        return (margin + a[..., :-1] - a[..., 1:]).clamp_min(0).mean(-1)
 
 
 class ClassMap(nn.Module):

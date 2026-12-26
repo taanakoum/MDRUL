@@ -20,7 +20,7 @@ HEAVY = {"force_x": (3, 4, 256), "image_x": (9, 384), "slots": (4, 1024), "alt_s
 VERSIONS = ((0, 1, 1), (1, 1, 0), (1, 0, 1), (1, 0, 0), (0, 0, 1), "feed")
 UNIT = 100.0
 POINTERS = ("latest", "before", "memory", "memory_before", "same_pattern", "last_query", "clause_latest", "segment")
-UNKNOWN = ("quality", "physical", "joint_relative", "absolute", "joint", "regime", "alt_quality")  # padded with NaN, like any missing number
+UNKNOWN = ("quality", "physical", "joint_relative", "absolute", "joint", "regime", "alt_quality", "chips")  # padded with NaN, like any missing number
 
 
 def newest(fresh):
@@ -80,6 +80,7 @@ def build(trace, assets, texts=None):
              slot_mask=np.zeros((n, 4), bool), axes=np.zeros((n, 3), bool), physical=np.full((n, 60), np.nan, np.float32),
              reference=np.zeros((n, 3, 3), np.float32), absolute=np.full((n, 3, 8), np.nan), joint=np.full((n, 12), np.nan),
              alt_mask=np.zeros((n, 6, 4), bool), alt_quality=np.full((n, 6, 5), np.nan, np.float32), alt_unconsumed=np.zeros((n, 6), np.float32),
+             chips=np.full((n, 8), np.nan, np.float32), chip_age=np.zeros(n, np.float32),
              unconsumed=np.zeros((n, 3), np.float32), block=np.zeros(n, int), block_of=np.zeros((n, 3), int))
     heavy = {k: [None] * n for k in HEAVY}
     events, forces, used = [], [], set()
@@ -109,6 +110,8 @@ def build(trace, assets, texts=None):
                 photo_time = max(photo_time, r.capture)
             else:
                 x, on = list(d["slots"]), d["slot_on"].copy()  # references, not copies
+                if "chips" in d:
+                    a["chips"][i], a["chip_age"][i] = d["chips"], d["chip_age"]
                 if not d.get("whole"):
                     texts = clauses.store() if texts is None else texts
                     force = p.readings.get("F")

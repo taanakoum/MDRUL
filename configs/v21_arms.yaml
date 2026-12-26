@@ -1,0 +1,131 @@
+# Registered V2.1 arms. Each names its handbook section, one parent and one change; everything not listed is inherited from
+# `full`. The sixteen factorial cells f<A><B><C><D> are generated in v21/training/arms.py; f1111 is `full`.
+# wave: 1 reference, factorial corners and controls; 2 the other cells; 3 mechanism ablations; 4 sensitivity.
+# approval: the owner must agree before the arm is run.
+arms:
+  full: {section: "11.4", wave: 1, change: "the complete model"}
+
+  # ---- representation learning (12.7)
+  r0_random: {section: "12.7 R0", wave: 3, change: "no pretraining", plan: {stages: []}}
+  r1_no_p1: {section: "12.7 R1", wave: 3, change: "without P1", plan: {stages: [P2, P3]}}
+  r2_no_contrast: {section: "12.7 R2", wave: 3, change: "without contrastive terms", plan: {contrast: false}}
+  r3_no_p3: {section: "12.7 R3", wave: 3, change: "without P3", plan: {stages: [P1, P2]}}
+  r3_p1_only: {section: "12.5 Pretraining", wave: 3, change: "P1 only", plan: {stages: [P1]}}
+  r4_single: {section: "12.7 R4", wave: 3, change: "one 64-wide shared projection", design: {factors: single}}
+  r5_no_private: {section: "12.7 R5", wave: 3, change: "without private parts", design: {factors: no_private}}
+  r5_no_context: {section: "12.7 R5", wave: 3, change: "without learned context", design: {factors: no_context}}
+  r6_no_covariance: {section: "12.7 R6", wave: 3, change: "without separation penalties", plan: {covariance: false}}
+  r6_no_adversary: {section: "12.7 R6", wave: 3, change: "without gradient reversal", plan: {adversary: 0.0}}
+  r7_same_pass: {section: "12.7 R7", wave: 3, change: "same-pass positives in place of wear-change alignment", plan: {positives: same, intervals: false}}
+  r7_no_cross_tool: {section: "12.5 Pretraining", wave: 3, change: "without pairs between tools", plan: {cross: false}}
+  r8_unadjusted: {section: "12.7 R8", wave: 3, change: "P3 predicts the raw future change", plan: {adjusted: false}}
+  r9_frozen: {section: "12.7 R9", wave: 3, change: "adapters frozen after P3", how: {adapters: frozen}}
+  r_positives_life: {section: "5.2", wave: 4, change: "soft positives over 0.05 of the median life", plan: {positives: life}}
+  r_positives_wear: {section: "5.2", wave: 4, change: "soft positives by measured wear", plan: {positives: wear}}
+  r_label_free: {section: "5.5", wave: 4, change: "measured wear never shapes P2", plan: {labelled: false}}
+  r_factors_late: {section: "6.11", wave: 4, change: "separation loss also in P9", weights: {late_factors: 0.05}}
+
+  # ---- history attention (12.5)
+  a_free: {section: "12.5 Attention", wave: 3, change: "four queries without roles", design: {attention: free}}
+  a_latest: {section: "12.5 Attention", wave: 3, change: "current captures only", design: {attention: latest}}
+  a_uniform: {section: "12.5 Attention", wave: 4, change: "equal weights over the history", design: {attention: uniform}}
+  a_zero: {section: "12.5 Attention", wave: 3, change: "gated average only", design: {attention: zero}}
+  a_same_block: {section: "12.5 Attention", wave: 4, change: "history of the same position only", design: {attention: same_block}}
+  a_one_query: {section: "12.5 Attention", wave: 4, change: "one query", design: {queries: 1}}
+  a_two_queries: {section: "12.5 Attention", wave: 4, change: "two queries", design: {queries: 2}}
+  a_time2vec: {section: "16.5", wave: 4, change: "learned time encoding", design: {time_code: time2vec}}
+
+  a_current_first: {section: "6.9", wave: 4, change: "the mixer starts at 0.9 for current sources", design: {mixer_start: 2.2}}
+  a_no_diversity: {section: "6.7", wave: 4, change: "without the penalty on similar answers", weights: {diversity: 0.0}}
+
+  # ---- reliability, usefulness, revision (12.5, 6.11, 12.4)
+  g_constant: {section: "12.5 Reliability", wave: 3, change: "masks only: equal gate", design: {gate: constant}}
+  g_quality: {section: "12.5 Reliability", wave: 3, change: "integrity and age only", design: {gate: quality}}
+  g_utility: {section: "12.5 Reliability", wave: 3, change: "without integrity", design: {gate: utility}}
+  g_no_decay: {section: "6.1", wave: 4, change: "age only as an input of integrity", design: {gate: no_decay}}
+  c_student_scorer: {section: "10.5", wave: 4, change: "usefulness from the features of the network in training", how: {scorer: student}}
+  c_value_only: {section: "12.4 C split", wave: 3, change: "usefulness without revision penalty", weights: {revision: 0.0}}
+  c_revision_only: {section: "12.4 C split", wave: 3, change: "revision penalty blind to usefulness", design: {value: false}}
+  c_light_teacher: {section: "16.6.4", wave: 3, change: "usefulness from a compact teacher", how: {teacher: light}}
+  c_unconditional: {section: "12.5 Stability", wave: 3, change: "every revision and all drift cost the same", design: {value: false}, how: {revision: transport}}
+  c_mean_target: {section: "6.11", wave: 4, change: "squared error on untrimmed gains", how: {gains: mean}}
+  g_no_rank: {section: "12.5 Reliability", wave: 4, change: "without the integrity ranking", weights: {integrity: 0.0}}
+  c_transport: {section: "9.7", wave: 3, change: "adds the retrospective survival term", how: {revision: transport}}
+  c_override: {section: "9.7", wave: 3, change: "a large change at good integrity also excuses a revision", how: {justified: override}}
+  c_change: {section: "9.7", wave: 4, change: "only a large change excuses a revision", how: {justified: change}}
+  c_max_root: {section: "9.6", wave: 4, change: "the strongest source alone counts as evidence", how: {justified: value_max}}
+  c_moments: {section: "9.7", wave: 3, change: "conditional moment penalty 0.1 in place of the revision penalty", weights: {revision: 0.0, moments: 0.1}}
+  c_moments_weak: {section: "9.7", wave: 4, parent: c_moments, change: "coefficient 0.01", weights: {revision: 0.0, moments: 0.01}}
+  c_wider: {section: "6.11", wave: 3, change: "lost evidence should not narrow the forecast", weights: {wider: 0.05}}
+  c_no_robust: {section: "12.5 Source model", wave: 4, change: "without the paraphrase term", weights: {robust: 0.0}}
+  c_robust_mild: {section: "6.6", wave: 4, change: "mildly damaged captures should not change the forecast", how: {redundant: mild}}
+  c_clean_only: {section: "12.5 Source model", wave: 3, change: "trained on undamaged replays only", how: {altered: false}}
+  c_outages_only: {section: "12.5 Source model", wave: 3, change: "outages as the only alteration", role: {families: [source_outage, feed_outage, coupled]}}
+
+  # ---- state model (12.5 Dynamics, 7)
+  d_no_state: {section: "8.8", wave: 3, change: "no state model, one expert", design: {experts: single, nodes: 1}, how: {stages: [P4, P7, P8a, P8b, P9b]}}
+  d_four_states: {section: "12.5 Dynamics", wave: 3, change: "four single-phase states, one speed", design: {phases: [1, 1, 1, 1], nodes: 1}}
+  d_phases: {section: "12.5 Dynamics", wave: 3, change: "phases, one speed", design: {nodes: 1}}
+  d_speed: {section: "12.5 Dynamics", wave: 3, change: "speeds, single phases", design: {phases: [1, 1, 1, 1]}}
+  d_five_speeds: {section: "7.4", wave: 4, change: "five speed nodes", design: {nodes: 5}}
+  d_regime: {section: "12.5 Dynamics, V21-D3", wave: 3, change: "measured load and duration change the rates", design: {controls: regime}}
+  d_proportional: {section: "7", wave: 4, change: "proportional rates", design: {proportional: true}}
+  d_shuffled_start: {section: "10.4", wave: 4, change: "state means start without the age link", how: {state_start: shuffled}}
+  d_obs32: {section: "16.5", wave: 4, change: "observation of width 32", design: {observation: 32}}
+  d_pca: {section: "6.3", wave: 3, change: "observation from 16 principal directions", design: {compress: pca}}
+  d_exact: {section: "7.6", wave: 4, change: "whole-recording likelihood without length normalization", how: {likelihood: exact}}
+  d_no_inflation: {section: "12.5 Reliability", wave: 4, change: "no extra variance for poor captures", design: {inflate: false}}
+  d_no_shift: {section: "7.7", wave: 4, change: "no shift per pattern of sources", design: {shift: false}}
+
+  d_factored: {section: "7.9", wave: 4, change: "the wear-following direction of the measurement is judged against the expected wear", design: {decoder: factored}}
+  d_wear_decoder: {section: "7.9", wave: 4, change: "all of the measurement is judged against the expected wear", design: {decoder: wear}}
+
+  # ---- diagnosis (12.5)
+  w_rul_only: {section: "12.5 Diagnosis", wave: 3, change: "no wear, class or state-wear loss in P4 and P9", weights: {progression: 0.0, classes: 0.0, state_wear: 0.0, order: 0.0}}
+  w_ordered: {section: "12.5 Diagnosis", wave: 4, change: "ordered class map", design: {ordered_classes: true}}
+  w_event_order: {section: "7.7", wave: 4, change: "state order asked of every wear reading", how: {order: events}}
+  w_no_offsets: {section: "7.9", wave: 4, change: "one wear level for all positions", design: {offsets: false}}
+
+  # ---- experts and start of the forecast (12.5 Experts, Baseline; 8.6)
+  e_single: {section: "12.5 Experts", wave: 3, change: "one expert", design: {experts: single}}
+  e_free: {section: "12.5 Experts", wave: 3, change: "free mixture gate", design: {experts: free}}
+  e_ungated: {section: "8.8", wave: 3, change: "correction at full size", design: {correction_gate: false}}
+  e_direct: {section: "12.5 Baseline", wave: 3, change: "no physical forecast", design: {anchor: none}}
+  e_log_errors: {section: "8.6, V21-B0", wave: 3, change: "ridge errors in log ratio", role: {noise: median}}
+  e_no_bypass: {section: "12.5 Features", wave: 3, change: "without the physical bypass", design: {bypass: false}}
+
+  e_moments: {section: "12.5 Experts", wave: 3, change: "one forecast from the moments of speed", design: {speeds: moments}}
+  x_chip_numbers: {section: "4.4", wave: 4, change: "chip statistics as numbers in place of their sentence", design: {chips: numbers}}
+  x_descriptors: {section: "12.5 Features", wave: 3, change: "force descriptors without the embedding", role: {inputs: descriptors}}
+  x_embeddings: {section: "12.5 Features", wave: 3, change: "force embedding without the descriptors", role: {inputs: embeddings}}
+
+  # ---- short horizons (8.9, 16.6.6)
+  t_single: {section: "8.9", wave: 3, change: "one adjustment of the first 300 s", design: {tilt: single}}
+  t_global: {section: "16.6.6", wave: 3, change: "bin offsets independent of the input", design: {tilt: global}}
+  t_bound_1: {section: "8.9", wave: 4, change: "adjustment bounded at 1", design: {tilt_bound: 1.0}}
+  t_bound_4: {section: "8.9", wave: 4, change: "adjustment bounded at 4", design: {tilt_bound: 4.0}}
+  t_edges_low: {section: "16.6.6", wave: 4, change: "bands 20% earlier", design: {edges: [80.0, 240.0, 480.0]}}
+  t_edges_high: {section: "16.6.6", wave: 4, change: "bands 20% later", design: {edges: [120.0, 360.0, 720.0]}}
+
+  # ---- stability and risk (9.2, 9.3, 8.10, 10.4)
+  s_clock: {section: "9.2", wave: 3, change: "countdown penalty", weights: {clock: 0.02}}
+  s_monotone: {section: "9.2", wave: 4, change: "penalty on rising forecasts", weights: {monotone: 0.02}}
+  s_late: {section: "9.3", wave: 3, change: "late overprediction penalty", weights: {late: 0.05}}
+  s_brier: {section: "9.3", wave: 4, change: "five-minute Brier score", weights: {brier: 0.1}}
+  s_huber: {section: "10.4", wave: 3, change: "Huber loss on seconds", weights: {huber: 0.1}}
+  s_no_risk: {section: "12.5 Risk", wave: 4, change: "without the horizon score", weights: {risk: 0.0}}
+  s_agreement: {section: "8.10", wave: 4, change: "weak pull towards the structural forecast", weights: {agreement: 0.01}}
+  s_select_mae: {section: "10.1", wave: 4, change: "epochs chosen by the undamaged MAE", how: {select: mae}}
+
+  # ---- the endpoint may already lie behind (9.7)
+  p_absolute: {section: "9.7", wave: 3, change: "auxiliary absolute endpoint", design: {prospective: true}}
+  p_absolute_moments: {section: "9.7", wave: 3, parent: p_absolute, change: "moment penalty in the arm", design: {prospective: true}, weights: {moments: 0.1}}
+
+  # ---- optimization (10.4)
+  o_project: {section: "10.4", wave: 4, change: "PCGrad on the task gradients of P9", how: {combine: project}}
+
+  # ---- language (12.5)
+  l_none: {section: "12.5 Language", wave: 3, change: "no report", role: {report: none}}
+  l_status: {section: "12.5 Language", wave: 3, change: "template only", role: {report: status}}
+  l_shuffled: {section: "12.5 Language", wave: 3, change: "report of another training tool", role: {report: shuffled}}
+  l_paraphrase: {section: "12.5 Language", wave: 4, change: "second wording", role: {report: paraphrase}}

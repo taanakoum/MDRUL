@@ -15,7 +15,7 @@ from data.batch import fit_assets
 from objectives.survival import EXACT
 from v21.data import events as real
 from v21.data import streams
-from v21.data.events import BURSTS, NATURAL, Spec, draw
+from v21.data.events import BURSTS, FAMILIES, NATURAL, Spec, draw
 from v21.training import crossfit, targets
 
 POOL = 24
@@ -134,6 +134,12 @@ class Item:
         return self.spec.contradict
 
 
+    @property
+    def mild(self):
+        """A capture is damaged a little and nothing is lost."""
+        return self.spec.family == "degraded" and "severe" not in self.spec.force + self.spec.image
+
+
 def severity(s, spec):
     """How damaged each fresh capture is: 0 sound, 0.5 moderate, 1 severe. A report about a damaged recording is honest, so
     its own soundness is left unknown."""
@@ -153,7 +159,8 @@ def severity(s, spec):
 class Replays:
     """All items of one role. fit: tools that train; labels: outcomes of the tools the role may learn from or be stopped by."""
 
-    def __init__(self, source, fit, labels=None, anchor="ridge", seed=0, pool=POOL, noise="seconds"):
+    def __init__(self, source, fit, labels=None, anchor="ridge", seed=0, pool=POOL, noise="seconds", families=FAMILIES, inputs="all"):
+        """inputs: "all"; "descriptors": no force embedding; "embeddings": no force descriptors beside the physical forecast."""
         self.source, self.fit, self.labels, self.seed, self.size = source, tuple(sorted(fit)), labels, seed, pool
         lives = [labels.tails[u] for u in self.fit]
         from models.prognostics import fit_lifetime
@@ -162,7 +169,9 @@ class Replays:
         self.life = life
         self.assets = fit_assets(source.series, self.fit, float(100 * np.exp(life.mu + life.sigma**2 / 2)))
         self.kind, self.noise, self.anchors = anchor, noise, crossfit.Anchors(source.series, labels, self.fit, anchor, noise)
-        self.items = {}
+        self.items, self.families, self.inputs = {}, tuple(families), inputs
+        if inputs not in ("all", "descriptors", "embeddings"):
+            raise ValueError(inputs)
 
     def item(self, u, spec=Spec(), whole=False):
         """whole: keep events after the endpoint (for forecasts and label-free training)."""
@@ -172,7 +181,12 @@ class Replays:
             known = self.labels is not None and u in self.labels.tails
             if known and not whole:
                 s = streams.cut(s, targets.inside(s, self.labels.tails[u]))
-            out = Item(u, spec, s, self.anchors.trace(u, s), damage=severity(s, spec))
+            base = self.anchors.trace(u, s)
+            if self.inputs == "descriptors":
+                s["force_mask"] = np.zeros_like(s["force_mask"])
+            elif self.inputs == "embeddings":
+                s["physical"], s["joint_relative"] = np.full_like(s["physical"], np.nan), np.full_like(s["joint_relative"], np.nan)
+            out = Item(u, spec, s, base, damage=severity(s, spec))
             if known:
                 out.target = targets.outcome(u, s, None, self.labels)
                 if not whole:
@@ -193,7 +207,7 @@ class Replays:
     def altered(self, u, k):
         """Item k of the pool of tool u; the draw depends on the tool's place in the role, never on its name."""
         rng = np.random.default_rng([self.seed, 21, self.fit.index(u) if u in self.fit else 99, k])
-        return self.item(u, draw(rng, self.source.passes(u)))
+        return self.item(u, draw(rng, self.source.passes(u), families=self.families))
 
     def forget(self):
         for i in self.items.values():
@@ -233,7 +247,7 @@ def collate(items):
             match[k, : len(t), 1] = t
             match[k, : len(t), 0] = torch.where(t >= 0, home[i.tool], -1)
     out["match"] = match
-    out["redundant"] = torch.tensor([i.redundant for i in items])
+    out["redundant"], out["mild"] = (torch.tensor([getattr(i, k) for i in items]) for k in ("redundant", "mild"))
     return out
 
 

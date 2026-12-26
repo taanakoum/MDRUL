@@ -15,25 +15,28 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 FOLDERS = ("v21/data", "v21/models", "v21/objectives", "v21/training", "data", "models", "objectives")
+APART = ("v21/training/runs.py", "v21/training/arms.py")  # they choose what to run; what they choose is in the names of the results
 # the stage at which each setting first has an effect; tests check that none is missing
 FIRST_USE = dict(
-    P3=dict(design=("factors",), how=("pretrain",), weights=()),
-    P4=dict(design=("attention", "queries", "time_code", "mixer_start", "gate", "observation", "progression", "offsets", "anchor", "correction_gate", "bypass"),
-            how=("adapters", "altered", "families", "select"), weights=("progression", "integrity", "robust", "diversity", "unimodal", "factors")),
-    P5a=dict(design=("inflate", "shift", "proportional"), how=("state_start",), weights=()),
+    P3=dict(design=("factors", "chips"), how=("pretrain",), weights=()),
+    P4=dict(design=("attention", "queries", "time_code", "mixer_start", "gate", "observation", "compress", "progression", "offsets", "anchor", "correction_gate", "bypass"),
+            how=("adapters", "altered", "select", "redundant"), weights=("progression", "integrity", "robust", "diversity", "unimodal", "factors")),
+    P5a=dict(design=("inflate", "shift", "proportional"), how=("state_start", "likelihood"), weights=()),
     P5b=dict(design=("phases", "nodes", "controls"), how=(), weights=()),
-    P6=dict(design=("ordered_classes",), how=(), weights=()),
-    P7=dict(design=("experts",), how=(), weights=("correction",)),
-    P8a=dict(design=("value",), how=("teacher",), weights=()),
-    P8b=dict(design=("tilt", "tilt_bound", "edges"), how=("revision",),
+    P6=dict(design=("ordered_classes",), how=("order",), weights=()),
+    P6w=dict(design=("decoder",), how=(), weights=()),
+    P7=dict(design=("experts", "speeds"), how=(), weights=("correction",)),
+    P8a=dict(design=("value",), how=("teacher", "gains"), weights=()),
+    P8b=dict(design=("tilt", "tilt_bound", "edges"), how=("revision", "justified", "scorer"),
              weights=("risk", "tilt", "revision", "wider", "clock", "monotone", "late", "brier", "huber", "agreement", "moments")),
-    P9a=dict(design=(), how=(), weights=("classes", "state_wear", "order", "sequence", "late_factors")),
+    P9a=dict(design=(), how=("combine",), weights=("classes", "state_wear", "order", "sequence", "late_factors")),
     P9b=dict(design=(), how=(), weights=()),
     PA=dict(design=("prospective",), how=(), weights=()))
+LATE = {"emission.slope": "P6w", "emission.turn": "P6w", "expecting": "P6w"}  # single tensors that come later than their part
 STRUCTURE = ("how.weights", "how.stages")  # listed field by field, or already the shape of the chain
 # the stage from which a part of the network holds something learned; before it, every arm keeps its own fresh part
 PART = dict(adapters="P3", factors="P3", generator="P5a", grid="P5b", emission="P5a", classes="P6", experts="P7", free_gate="P7", tilt="P8b", prospective="PA")
-SEQUENCE = ("P3", "P4", "P5a", "P5b", "P6", "P7", "P8a", "P8b", "P9a", "P9b", "PA")
+SEQUENCE = ("P3", "P4", "P5a", "P5b", "P6", "P6w", "P7", "P8a", "P8b", "P9a", "P9b", "PA")
 
 
 class Busy(RuntimeError):
@@ -45,10 +48,12 @@ def digest(x):
 
 
 def code():
-    """Hash of what the code does: comments, docstrings and layout do not count."""
+    """Hash of what the training code does: comments, docstrings and layout do not count."""
     out = []
     for folder in FOLDERS:
         for path in sorted((ROOT / folder).glob("*.py")):
+            if f"{folder}/{path.name}" in APART:
+                continue
             tree = ast.parse(path.read_text(encoding="utf8"))
             for node in ast.walk(tree):
                 body = getattr(node, "body", None)
@@ -66,19 +71,19 @@ def outcomes(role):
 def keys(course):
     """{stage: name of its result}, following the stages this course runs."""
     role = course.role
-    chain = digest(dict(code=course.code, source=role.source.name, outcomes=outcomes(role), fit=role.fit, monitor=course.monitor, seed=course.seed, pool=(role.size, role.seed)))
+    chain = digest(dict(code=course.code, source=role.source.name, outcomes=outcomes(role), fit=role.fit, monitor=course.monitor, seed=course.seed, pool=(role.size, role.seed), inputs=role.inputs))
     out = {}
     for stage in SEQUENCE:
         if stage != "P3" and stage not in course.how.stages:
             continue
-        if stage == "P8a" and not course.design.value or stage == "PA" and not course.design.prospective:
+        if stage == "P8a" and not course.design.value or stage == "PA" and not course.design.prospective or stage == "P6w" and course.design.decoder == "states":
             continue
         use = FIRST_USE[stage]
         row = dict(stage=stage, before=chain, design={k: getattr(course.design, k) for k in use["design"]}, how={k: getattr(course.how, k) for k in use["how"]},
                    weights={k: getattr(course.how.weights, k) for k in use["weights"]},
                    epochs=None if course.epochs is None else {k: v for k, v in course.epochs.items() if k == stage or (stage == "P3" and k in ("P1", "P2", "P3"))})
         if stage == "P4":  # the first stage that reads the physical forecast
-            row["physical"] = role.kind, role.noise
+            row["physical"], row["families"] = (role.kind, role.noise), role.families
         chain = out[stage] = digest(row)
     return out
 
@@ -87,7 +92,7 @@ def adopt(net, state, stage):
     """Copies the parts that hold something learned by `stage`; later parts keep this arm's own fresh values."""
     own, reached = net.state_dict(), SEQUENCE.index(stage)
     for k in own:
-        if SEQUENCE.index(PART.get(k.split(".")[0], "P4")) > reached and k.split(".")[0] in PART:
+        if SEQUENCE.index(LATE.get(k) or PART.get(k.split(".")[0], "P4")) > reached:
             continue
         if k not in state:
             raise KeyError(f"the stored {stage} result has no {k}")

@@ -69,14 +69,12 @@ def source(fold, report="clauses"):
     return Released(released_folds()[fold]["train"], report)
 
 
-def inner(fold, k, count=4, report="clauses", anchor="ridge", seed=0, pool=None, version="released", noise="seconds"):
-    """(role, monitor, validation): outcomes of the fit and monitor tools only."""
+def inner(fold, k, count=4, report="clauses", version="released", **options):
+    """(role, monitor, validation): outcomes of the fit and monitor tools only. options: anchor, noise, families, seed, pool."""
     fit, monitor, validation = rotations(fold, count)[k]
-    more = {} if pool is None else dict(pool=pool)
-    return Replays(source(fold, report), fit, outcomes((*fit, *monitor), version), anchor, seed, noise=noise, **more), monitor, validation
+    return Replays(source(fold, report), fit, outcomes((*fit, *monitor), version), **options), monitor, validation
 
 
-def refit(fold, report="clauses", anchor="ridge", seed=0, pool=None, version="released", noise="seconds"):
+def refit(fold, report="clauses", version="released", **options):
     train = tuple(sorted(released_folds()[fold]["train"]))
-    more = {} if pool is None else dict(pool=pool)
-    return Replays(source(fold, report), train, outcomes(train, version), anchor, seed, noise=noise, **more), (), test_tools(fold)
+    return Replays(source(fold, report), train, outcomes(train, version), **options), (), test_tools(fold)

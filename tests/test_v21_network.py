@@ -7,6 +7,7 @@ import torch
 from wp05.replay import Event, Report, View
 
 from v21.data import streams, synthetic
+from v21.models import emission
 from v21.models.network import Design, Network
 from v21.models.prognosis import Trunk
 
@@ -70,6 +71,18 @@ class Contracts(Setup):
         self.assertEqual(sum(p.numel() for p in self.net.experts.heads.parameters()), 520)
         self.assertEqual([len(self.net.generator.state), len(self.net.grid)], [7, 9])
         self.assertTrue(all(v.isfinite().all() for v in self.outputs(o, 0, slice(0, 5)).values()))
+
+    def test_shared_parts_start_alike_in_every_arm(self):
+        full, facts = network(warm=False), self.net.facts
+        for change in (dict(factors="single"), dict(time_code="time2vec"), dict(chips="numbers"), dict(observation=32), dict(experts="free"), dict(nodes=1, progression=False)):
+            other = network(Design(**change), warm=False)
+            mine, changed = dict(full.named_parameters()), set()
+            for n, p in other.named_parameters():
+                if n not in mine or mine[n].shape != p.shape or not torch.equal(p, mine[n]):
+                    changed.add(n.split(".")[0])
+            allowed = dict(factors="factors", time_code="attention", chips="chip_numbers", observation="bottleneck emission bridge", experts="free_gate", nodes="")[next(iter(change))]
+            self.assertLessEqual(changed, set(allowed.split()), change)
+        self.assertTrue(facts)
 
     def test_padding_changes_nothing(self):
         s = self.s["T103"]
@@ -160,6 +173,95 @@ class Start(Setup):
         self.same(o["life"].mean()[0], torch.exp(b["log_a"] + b["m"] + b["s"] ** 2 / 2)[0], 1e-9)
 
 
+class Decoders(Setup):
+    """One density of the sixteen numbers, judged also against the wear expected before them (handbook 7.9)."""
+
+    def test_density_by_hand(self):
+        torch.manual_seed(0)
+        v, pattern, quality, level = torch.randn(5, 16), torch.tensor([1, 2, 3, 1, 2]), torch.rand(5).double(), torch.randn(5, 3).double()
+        plain, wear, turned = emission.Emission(), emission.Emission(decoder="wear"), emission.Emission(decoder="factored")
+        with torch.no_grad():
+            for e in (plain, wear, turned):
+                torch.manual_seed(1)
+                e.mean.copy_(torch.randn(4, 16)), e.log_sd.copy_(0.3 * torch.randn(4, 16)), e.offset.copy_(torch.randn(3, 16))
+            for e in (wear, turned):  # no effect of wear: every speed sees the ordinary density
+                torch.testing.assert_close(e(v, pattern, quality, level=level), plain(v, pattern, quality)[:, None].expand(-1, 3, -1), atol=1e-12, rtol=0)
+            wear.slope.copy_(torch.randn(16)), turned.slope.fill_(0.7)
+            for d in range(3):
+                torch.testing.assert_close(wear(v, pattern, quality, level=level)[:, d], plain(v.double() - wear.slope * level[:, d, None], pattern, quality), atol=1e-10, rtol=0)
+                moved = v.double().clone()
+                moved[:, 0] -= 0.7 * level[:, d]
+                torch.testing.assert_close(turned(v, pattern, quality, level=level)[:, d], plain(moved, pattern, quality), atol=1e-10, rtol=0)
+
+    def test_start_recovers_a_known_dependence(self):
+        rng = torch.Generator().manual_seed(0)
+        a = torch.randn(16, generator=rng, dtype=torch.float64)
+        a, centre, rows = a / a.norm(), 2 * torch.randn(4, 16, generator=rng, dtype=torch.float64), []
+        centre -= (centre @ a)[:, None] * a  # the states differ only in directions that say nothing about wear
+        for _ in range(3):
+            k = torch.randint(4, (1500,), generator=rng)
+            w = torch.randn(1500, generator=rng, dtype=torch.float64)
+            v = centre[k] + 1.2 * w[:, None] * a + 0.5 * torch.randn(1500, 16, generator=rng, dtype=torch.float64)
+            rows.append(dict(v=v, pattern=torch.ones(1500, dtype=torch.long), gamma=torch.eye(4, dtype=torch.float64)[k], level=w, wear=torch.where(torch.rand(1500, generator=rng) < 0.5, w, torch.nan)))
+        for kind in ("wear", "factored"):
+            e = emission.Emission(decoder=kind)
+            with torch.no_grad():
+                e.mean.copy_(centre), e.log_sd.fill_(np.log(0.5))
+            e.start_decoder(rows)
+            torch.testing.assert_close(e.turn @ e.turn.T, torch.eye(16, dtype=torch.float64), atol=1e-12, rtol=0)
+            if kind == "wear":
+                torch.testing.assert_close(e.slope.detach(), 1.2 * a, atol=0.15, rtol=0)  # shrunk by a tenth
+            else:
+                torch.testing.assert_close(e.turn[0], a, atol=0.05, rtol=0)
+                self.assertAlmostEqual(float(e.slope), 1.2, delta=0.15)
+                torch.testing.assert_close(e.log_sd.detach().exp(), torch.full((4, 16), 0.5, dtype=torch.float64), atol=1e-9, rtol=0)  # a ball stays a ball
+            r = rows[0]
+            with_wear = e(r["v"], r["pattern"], torch.ones(1500), level=r["level"][:, None])[:, 0]
+            fixed = emission.Emission()
+            with torch.no_grad():
+                fixed.mean.copy_(centre), fixed.log_sd.fill_(np.log(0.5))
+            gain = ((with_wear - fixed(r["v"], r["pattern"], torch.ones(1500))) * r["gamma"]).sum(-1).mean()
+            self.assertGreater(float(gain), 2.0)  # 1.44 / (2 * 0.25) = 2.88 in the limit
+
+    def test_expected_wear_uses_the_past_only(self):
+        net = network(Design(decoder="wear"))
+        with torch.no_grad():
+            net.emission.slope.copy_(torch.randn(16, dtype=torch.float64))
+        net.expecting.fill_(True)
+        s = self.s["T103"]
+        _, o = self.run_on(s, net)
+        for n in (3, 11, 20):
+            _, p = self.run_on(streams.cut(s, n), net)
+            self.same(p["expected"], o["expected"][:, :n], 1e-5)
+            self.same(p["state"]["gamma"], o["state"]["gamma"][:, :n], 1e-5)
+        net.expecting.fill_(False)
+        self.assertIsNone(self.run_on(s, net)[1]["expected"])
+
+
+class Chips(Setup):
+    def test_numbers_take_the_place_of_the_sentence(self):
+        net, s = network(Design(chips="numbers")), self.s["T103"]
+        x, o = self.run_on(s, net)
+        on = x["slot_mask"][..., 2]
+        self.assertTrue(on.any() and x["chips"][on].isfinite().all() and x["chips"][~on].isnan().all())
+        self.assertTrue((x["chip_age"][on] > 0).all())
+
+        def change(key, f):
+            y = {k: v.clone() for k, v in x.items()}
+            y[key] = f(y[key])
+            with torch.no_grad():
+                return net(y, base_of(y))["life"].mean()
+
+        def words(v):
+            v[..., 2, :] += 1
+            return v
+        self.assertTrue(torch.equal(change("slots", words), o["life"].mean()))
+        self.assertFalse(torch.equal(change("chips", lambda v: v + 0.3), o["life"].mean()))
+        self.assertTrue(torch.equal(change("chips", lambda v: torch.where(on[..., None], v, 5.0)), o["life"].mean()))  # no clause, no numbers
+        _, p = self.run_on(s)
+        self.assertFalse(torch.equal(p["life"].mean(), o["life"].mean()))
+
+
 class Branches(Setup):
     def forward(self):
         x = self.x
@@ -180,6 +282,34 @@ class Branches(Setup):
                 self.same(b["read"]["h"][q], o["read"]["h"][q], 1e-5)
             elif k == "x":
                 self.same(b["x"][q], o["x"][q], 1e-4)
+
+    def test_withholding_with_an_expected_wear(self):
+        """The decoders that judge a measurement against the expected wear: nothing withheld gives the forecast itself, and
+        the shortcut equals a replay in which the recordings never arrived."""
+        old = self.net
+        try:
+            for kind in ("wear", "factored"):
+                net = network(Design(decoder=kind))
+                with torch.no_grad():
+                    net.emission.slope.copy_(torch.randn(len(net.emission.slope), dtype=torch.float64))
+                net.expecting.fill_(True)
+                self.net = net
+                x, o = self.forward()
+                self.assertEqual(o["state"]["log_emission"].ndim, 4)
+                self.assertGreater(float(o["expected"].std(-1).max()), 1e-3)  # the speeds expect different wear
+                with torch.no_grad():
+                    b = net.branch(x, o, (True, True, True), base_of(x), self.value)
+                q = x["query"] & x["valid"]
+                self.same(b["state"]["gamma"][q], o["state"]["gamma"][q], 1e-5)
+                self.same(b["life"].mean()[q], o["life"].mean()[q], 1e-4)
+                s = self.whole = self.s["T103"]
+                torch.manual_seed(4)
+                self.value1 = torch.randn(1, 1, 3) * 0.2
+                q = [i for i in np.flatnonzero(s["query"]) if s["fresh"][i, 0] and s["fresh"][s["segment"][i][0], 1]][3]
+                for keep in ((False, True, True), (True, False, True), (False, False, False)):
+                    self.compare(keep, q, tight=1e-5)
+        finally:
+            self.net = old
 
     def replayed(self, keep, q, feed=False):
         """The tool of the test, replayed with the recordings after the previous forecast lost at the source."""
@@ -204,14 +334,14 @@ class Branches(Setup):
             out.append(Event(e.key, e.op, e.time, tuple(r for r in e.raw if r.key not in lost), report, e.query))
         return streams.cut(streams.stream(out, View("physical"), self.a, self.w.texts), q + 1)
 
-    def compare(self, keep, q, feed=False):
+    def compare(self, keep, q, feed=False, tight=1e-10):
         x, o = self.run_on(streams.cut(self.whole, q + 1), value=self.value1)
         y, p = self.run_on(self.replayed(keep, q, feed), value=self.value1)
         self.assertEqual([bool(y["fresh"][0, x["last_query"][0, q] + 1:, m].any()) for m in (0, 1)],
                          [bool(keep[m] and x["fresh"][0, x["last_query"][0, q] + 1:, m].any()) for m in (0, 1)])
         with torch.no_grad():
             b = self.net.branch(x, o, keep, base_of(y), self.value1, feed=feed)
-        for k, a, c, tol in (("gamma", b["state"]["gamma"], p["state"]["gamma"], 1e-10), ("h", b["read"]["h"], p["read"]["h"], 2e-6),
+        for k, a, c, tol in (("gamma", b["state"]["gamma"], p["state"]["gamma"], tight), ("h", b["read"]["h"], p["read"]["h"], 2e-6),
                              ("trust", b["read"]["r"], p["read"]["r"], 1e-6), ("wear", b["wear"]["wear"], p["wear"]["wear"], 1e-4),
                              ("rate", b["wear"]["mean_rate"], p["wear"]["mean_rate"], 1e-4), ("risk", b["life"].sf(torch.tensor([300.0])), p["life"].sf(torch.tensor([300.0])), 1e-5),
                              ("mean", b["life"].mean(), p["life"].mean(), 1e-4)):

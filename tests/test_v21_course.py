@@ -15,7 +15,7 @@ from v21.models.network import Design
 from v21.objectives import supervised, treatments
 from v21.training import gradient_audit, loop, pretrain, stages, store, usefulness
 
-SHORT = dict(P4=1, P5a=1, P5b=1, P6=1, P7=1, P8a=1, P8b=1, P9a=1, P9b=1)
+SHORT = dict(P4=1, P5a=1, P5b=1, P6=1, P6w=1, P7=1, P8a=1, P8b=1, P9a=1, P9b=1)
 
 
 def quick(limit=1):
@@ -102,7 +102,7 @@ class Resuming(Short):
             b = course(design).keys
             for s in a:
                 self.assertEqual(a[s] == b[s], store.SEQUENCE.index(s) < store.SEQUENCE.index(first), (s, first))
-        for other, design in ((role(noise="seconds"), Design()), (role(anchor="age"), Design(anchor="age"))):  # what the role itself supplies
+        for other, design in ((role(noise="median"), Design()), (role(anchor="age"), Design(anchor="age"))):  # what the role itself supplies
             b = course(design, other).keys
             self.assertEqual([s for s in a if a[s] == b[s]], ["P3"])
         with self.assertRaises(ValueError):
@@ -251,6 +251,24 @@ class Arithmetic(unittest.TestCase):
         w = usefulness.weights(rows)
         self.assertEqual(w[:, 0].tolist(), [0.25, 0.25, 0.25, 0.25])
         self.assertEqual(w[:, 1].tolist(), [0, 0, 0, 0.5])
+
+    def test_projected_gradient_reaches_the_parameters(self):
+        """The zero-valued term turns the summed gradient of shared parameters into the averaged projections."""
+        net = torch.nn.ModuleDict(dict(body=torch.nn.Linear(3, 2, bias=False), experts=torch.nn.Linear(2, 1)))
+        x, v = torch.randn(5, 3), torch.randn(5, 2)
+        def made():
+            h = net["body"](x)
+            return dict(progression=(h * v).sum(), nll=-(h * v).sum() * 0.5 + net["experts"](h).sum() ** 2, sequence=h.sum()), dict(progression=1.0, nll=2.0, sequence=0.1)
+        t, w = made()
+        g = {k: g for k, g in gradient_audit.gradients(net, t, w).items()}
+        want = gradient_audit.project({k: g[k] for k in ("wear", "prognosis")}, dict(wear=["prognosis"], prognosis=["wear"])) + g["transition"]
+        value = supervised.total(t, w)[0]
+        extra = gradient_audit.projected(net, t, w)
+        self.assertEqual(float(extra), 0.0)
+        head = torch.autograd.grad(value, net["experts"].weight, retain_graph=True)[0]
+        (value + extra).backward()
+        torch.testing.assert_close(net["body"].weight.grad.double().flatten(), want, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(net["experts"].weight.grad, head)
 
     def test_projection_removes_only_opposition(self):
         g = dict(a=torch.tensor([1.0, 0.0], dtype=torch.float64), b=torch.tensor([-1.0, 1.0], dtype=torch.float64))

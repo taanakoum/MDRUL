@@ -22,9 +22,9 @@ from v21.training import crossfit, gradient_audit, loop, pretrain, store, target
 from v21.training.pretrain import Plan
 from v21.training.replays import collate, monitor_views
 
-CEILING = dict(P4=50, P5a=40, P5b=60, P6=35, P7=50, P8a=25, P8b=25, P9a=15, P9b=15, PA=25)
-ORDER = ("P1", "P2", "P3", "P4", "P5a", "P5b", "P6", "P7", "P8a", "P8b", "P9a", "P9b", "PA")
-ADAPT, READ = ("adapters.", "factors."), ("operating.", "bypass.", "gates.integrity", "gates.fast", "gates.age", "attention.")
+CEILING = dict(P4=50, P5a=40, P5b=60, P6=35, P7=50, P8a=25, P8b=25, P9a=15, P9b=15, PA=25, P6w=40)
+ORDER = ("P1", "P2", "P3", "P4", "P5a", "P5b", "P6", "P7", "P8a", "P8b", "P9a", "P9b", "PA", "P6w")  # the place gives each stage its random numbers
+ADAPT, READ = ("adapters.", "factors."), ("operating.", "bypass.", "chip_numbers.", "gates.integrity", "gates.fast", "gates.age", "attention.")
 HEADS = ("experts.", "tilt.", "free_gate.")
 WEAR = ("progression.", "state_wear.", "classes.")
 CLEAN_SHARE, RAMP_SHARE = 0.10, 0.40  # P4: undamaged only, then a rise to half of the weight on altered replays
@@ -64,12 +64,18 @@ class Training:
     weights: Weights = Weights()
     stages: tuple = ORDER[3:]
     revision: str = "withheld"   # withheld; transport: also the retrospective survival term, whose mask 9.7 leaves empty here
+    justified: str = "value"     # what excuses a revision: "value", "value_max" (strongest source), "override" (or a large change), "change"
     altered: bool = True         # half of the training weight on altered replays
-    families: tuple = ()         # empty: all six
     select: str = "nll"          # "mae": the raw-MAE selection control
     adapters: str = "gradual"    # "frozen": adapters stay as P3 left them (R9)
+    scorer: str = "snapshot"     # "student": usefulness from the features of the network in training (10.5)
+    likelihood: str = "composite"  # "exact": the state model's likelihood without division by the number of events (7.6)
+    redundant: str = "wording"   # "mild": a mildly damaged capture should not change the forecast either (6.6)
+    order: str = "levels"        # "events": rising wear with rising state is asked of every prediction (7.7)
+    gains: str = "robust"        # "mean": squared error on untrimmed gains (6.11)
+    combine: str = "sum"         # "project": PCGrad on the task gradients of P9 (10.4)
     state_start: str = "age"     # "shuffled": emission means start without the age link (10.4)
-    teacher: str = "full"        # how P8a's improvements are estimated
+    teacher: str = "full"        # how P8a's improvements are estimated: this architecture, or a compact one ("light")
 
 
 def state_parts(net):
@@ -96,7 +102,7 @@ def resting(net):
 
 class Homogeneous(torch.nn.Module):
     """Four single-phase states and one speed, reading the network's own emission model: the start of P5b."""
-    state, summary = Network.state, Network.summary
+    state, summary, moves = Network.state, Network.summary, Network.moves
 
     def __init__(self, net):
         super().__init__()
@@ -243,8 +249,11 @@ class Course:
                 x[name] = dict(stored([{k: v for k, v in r.items() if k != "start"} for r in rows], n), start=torch.cat([r["start"] for r in rows]))
             else:
                 x[name] = stored(rows, n)
-        if self.valued:
-            x.update(stored([self.frozen(i, "value") for i in items], n))  # "value" and "trust"
+        if self.valued and self.how.scorer == "student":
+            with resting(self.net):
+                x.update(self.scorer(x["b"], x["base"], self.net))
+        elif self.valued:
+            x.update(stored([self.frozen(i, "value") for i in items], n))  # "value", "trust", "surprise"
         return x
 
     def frozen(self, item, name):
@@ -261,6 +270,8 @@ class Course:
                 else:
                     e, now = self.frozen(item, "encoded"), net.direct(b)
                     if name == "state":
+                        if net.expects:
+                            raise RuntimeError("with this decoder the state follows the reading and cannot be stored apart")
                         out = net.state(net.observe(e, now), now, b) if bool(net.filtering) else net.blind(b["valid"].shape)
                     elif name == "read":
                         s = self.frozen(item, "state")
@@ -324,7 +335,7 @@ class Course:
 
     def score(self, parts=()):
         """Equal-tool likelihood: half undamaged, half the mean over the fixed altered views. Also the undamaged MAE."""
-        rows, mae, views = [], [], []
+        rows, mae, views, seen, shares = [], [], [], [], []
         for items in self.watched():
             each, wrong = [], None
             for part in (items[:5], items[5:]):
@@ -332,11 +343,13 @@ class Course:
                 keep = loss.usable(x["b"], x["y"])
                 nll = loss.observed(o["life"], x["y"], keep)
                 each += [float(nll[k][keep[k]].mean()) if keep[k].any() else math.nan for k in range(len(part))]
+                seen.append(o["v"][o["now"]["any"]]), shares.append(o["state"]["gamma"][x["b"]["valid"]].mean(0))
                 if wrong is None:
                     on = keep[0] & x["y"]["exact"][0].isfinite()
                     wrong = float((o["life"].mean()[0][on] - x["y"]["exact"][0][on]).abs().mean()) if on.any() else math.nan
             rows.append(0.5 * each[0] + 0.5 * float(np.nanmean(each[1:]))), mae.append(wrong), views.append(each)
-        record = dict(nll=float(np.mean(rows)), mae=float(np.mean(mae)), natural=float(np.mean([v[0] for v in views])), altered=float(np.nanmean([v[1:] for v in views])))
+        record = dict(nll=float(np.mean(rows)), mae=float(np.mean(mae)), natural=float(np.mean([v[0] for v in views])), altered=float(np.nanmean([v[1:] for v in views])),
+                      rank=pretrain.loss.effective_rank(torch.cat(seen)), scale=float(torch.cat(seen).abs().mean()), **{f"state_{k}": float(s) for k, s in enumerate(torch.stack(shares).mean(0))})
         return (record["mae"] / 100 if self.how.select == "mae" else record["nll"]), record
 
     # ---- P1 to P3 ----------------------------------------------------------------------------------------------------
@@ -356,9 +369,14 @@ class Course:
         v = loss.state_wear(o, x["y"], x["b"], x["weight"], self.facts)
         return v, dict(level=v)
 
+    def ordered(self, o, x):
+        """L_wo: a worse state may not read as less wear."""
+        w = self.net.state_wear
+        return loss.reduce(w.order_penalty(o["wear_residual"]).double(), x["b"]["valid"], x["weight"]) if self.how.order == "events" else w.order_penalty()
+
     def redundant(self, o, x, parts=()):
         """L_rob: a contradicting wording adds nothing measured, so the undamaged copy of the same stream is the target."""
-        rows = x["redundant"]
+        rows = x["redundant"] | x["mild"] if self.how.redundant == "mild" else x["redundant"]
         if not rows.any():
             return None
         y, clean = self.predictions([self.role.item(i.tool) for i, r in zip(x["items"], rows) if r], parts)
@@ -376,6 +394,8 @@ class Course:
     # ---- P4 ----------------------------------------------------------------------------------------------------------
     def P4(self):
         net, w = self.net, self.how.weights
+        if net.design.compress == "pca":
+            net.bottleneck.fit_directions([self.measured(u) for u in self.role.fit])
         net.fit_scale([self.rows(u) for u in self.role.fit])  # from the untrained network on the undamaged fit streams
         rates = {("provisional.", "bottleneck.", "bridge.", "unimodal.", "progression.", *READ): 3e-4}
         if not net.design.progression:
@@ -396,6 +416,13 @@ class Course:
         ramp = lambda s: min(1.0, max(0.0, (s - CLEAN_SHARE) / (RAMP_SHARE - CLEAN_SHARE)))  # noqa: E731
         self.stage("P4", rates, step, self.score, ramp=ramp)
         self.forget()
+
+    def measured(self, u):
+        """The 83 numbers of every fresh measurement of the undamaged stream of u."""
+        x = self.batch([self.role.item(u)])
+        with resting(self.net):
+            now = self.net.direct(x["b"])
+            return self.net.measurement(self.net.encode(x["b"]), now)[now["any"]]
 
     def rows(self, u, parts=()):
         """The packed 120 numbers of the undamaged stream of u, [events x nodes, 120]."""
@@ -435,8 +462,8 @@ class Course:
         with resting(net):
             v = net.observe(x["encoded"], now)
         model = net if model is None else model
-        s = model.state(v, now, b)
-        value, parts = loss.sequence(s, b, x["end"], model, len(self.role.fit))
+        s = model.state(v, now, b, self.net.standard(self.net.expected(x["encoded"], v, now, b))) if self.net.expects else model.state(v, now, b)
+        value, parts = loss.sequence(s, b, x["end"], model, len(self.role.fit), exact=self.how.likelihood == "exact")
         if simple:  # the weak regularizer of handbook 7.2
             e = model.emission
             value = value + 1e-4 * (e.mean.square().sum() + e.log_sd.square().sum())
@@ -448,8 +475,9 @@ class Course:
             for u in self.monitor:
                 x = self.batch([self.role.item(u)], ("encoded",))
                 now = self.net.direct(x["b"])
-                s = model.state(self.net.observe(x["encoded"], now), now, x["b"])
-                each.append(float(loss.sequence(s, x["b"], x["end"], model, len(self.role.fit))[1]["sequence"]))
+                v = self.net.observe(x["encoded"], now)
+                s = model.state(v, now, x["b"], self.net.standard(self.net.expected(x["encoded"], v, now, x["b"]))) if self.net.expects else model.state(v, now, x["b"])
+                each.append(float(loss.sequence(s, x["b"], x["end"], model, len(self.role.fit), exact=self.how.likelihood == "exact")[1]["sequence"]))
                 seen.append(s["gamma"][x["b"]["valid"]].mean(0))
             share = torch.stack(seen).mean(0)
             return float(np.mean(each)), {f"state_{k}": float(share[k]) for k in range(4)}
@@ -492,18 +520,40 @@ class Course:
             return mae / self.facts["wear_sd"] + 0.2 * (c or 0.0), dict(wear_mae=mae, class_ce=c)
         self.stage("P6", {WEAR if net.design.progression else ("state_wear.", "classes."): 3e-4}, step, monitor)
 
+    def P6w(self):
+        """Registered arms of handbook 7.9: the measurement is judged against the state and the wear expected by then. The
+        state model is fitted again with that wear, which the memory of P6 supplies and which stays fixed here."""
+        net, rows = self.net, []
+        for u in self.role.fit:
+            x, o = self.predictions([self.role.item(u)], ("encoded", "state", "read"))
+            on = o["now"]["any"] & x["b"]["valid"]
+            y = net.standard(x["y"]["wear"])
+            rows.append(dict(v=o["v"][on], pattern=o["now"]["pattern"][on], gamma=o["state"]["gamma"][on], wear=y[on],
+                             level=(o["state"]["node"] * net.standard(o["wear"]["prior_level"])).sum(-1)[on]))
+        net.emission.start_decoder(rows)
+        net.expecting.fill_(True)
+        self.forget("state", "read")
+        self.stage("P6w", {state_parts(net): 1e-3}, lambda i, _: self.likelihood(i), self.sequence_monitor(net), natural_only=True, start=True)
+        self.report["P6w"]["fitted"] = dict(self.dynamics(), slope=net.emission.slope.tolist())
+        self.forget("state", "read")
+
+    @property
+    def settled(self):
+        """Parts that do not change in P7 and P8. With a decoder that expects wear, the state follows the reading."""
+        return ("encoded",) if self.net.expects else ("encoded", "state")
+
     def diagnosis(self, o, x):
         """L6."""
         wear, detail = self.wear_loss(o, x)
         residual = o["wear_residual"].double().square().mean(-1)
         terms = dict(progression=wear, classes=loss.classes(o, x["y"], x["b"], x["weight"]), state_wear=loss.state_wear(o, x["y"], x["b"], x["weight"], self.facts),
-                     order=self.net.state_wear.order_penalty(), residual=loss.reduce(residual, x["b"]["valid"], x["weight"]))
+                     order=self.ordered(o, x), residual=loss.reduce(residual, x["b"]["valid"], x["weight"]))
         value, record = loss.total(terms, dict(progression=1.0, classes=0.2, state_wear=0.1, order=0.05, residual=0.001))
         return value, {**record, **plain(detail, "wear")}
 
     # ---- P7 ----------------------------------------------------------------------------------------------------------
     def P7(self):
-        net, parts = self.net, ("encoded", "state")
+        net, parts = self.net, self.settled
         net.start_experts()
         net.fit_scale([self.rows(u, parts) for u in self.role.fit])
 
@@ -538,10 +588,15 @@ class Course:
         terms = dict(nll=loss.reduce(loss.observed(o["life"], x["y"], keep), keep, x["weight"]), risk=loss.risk(o["life"], x["y"], keep, x["weight"]),
                      tilt=loss.tilt_cost(o["life"], keep, x["weight"]), correction=loss.reduce(o["correction"], keep, x["weight"]))
         weights = dict(nll=1.0, risk=w.risk, tilt=w.tilt, correction=w.correction)
-        if w.revision and self.valued:
-            empty = net.branch(b, o, (False, False, False), crossfit.transported(x["base"], b), x["value"] * 0)
+        if w.revision:
+            empty = net.branch(b, o, (False, False, False), crossfit.transported(x["base"], b), x["value"] * 0 if self.valued else None)
             query = b["valid"] & b["query"]
-            info = loss.evidence(x["value"], x["trust"], b["latest"] > b["last_query"][..., None], net.gates.value_scale.double())
+            # without predicted usefulness every revision costs the same
+            info = torch.zeros_like(b["time"])
+            if self.valued:
+                why = self.how.justified
+                info = loss.evidence(x["value"], x["trust"], b["latest"] > b["last_query"][..., None], net.gates.value_scale.double(), why == "value_max")
+                info = dict(override=torch.maximum(info, x["surprise"]), change=x["surprise"]).get(why, info)
             gap = b["time"] - streams.take(b["time"], b["last_query"])
             survived = query if self.how.revision == "transport" else None  # retrospective: the release cannot confirm it (9.7)
             terms["revision"], detail = loss.revision(o["life"], empty["life"], info, b["last_query"], gap, query, x["weight"], survived)
@@ -551,7 +606,7 @@ class Course:
         return {**terms, **more}, {**weights, **extra}, record
 
     def P8b(self):
-        net, parts = self.net, ("encoded", "state")
+        net, parts = self.net, self.settled
         self.valued = self.scorer is not None
         # of the two gate networks only the columns that read the prior state are trained here (handbook 10.4)
         columns = [(p, torch.zeros_like(p).index_fill_(1, torch.arange(c.start, c.stop), 1.0), p.detach().clone()) for p, c in net.gates.state_columns()]
@@ -565,7 +620,7 @@ class Course:
 
         def step(items, _):
             x = self.batch(items, parts)
-            o = net(x["b"], x["base"], x.get("value"), encoded=x["encoded"], state=x["state"])
+            o = net(x["b"], x["base"], x.get("value"), encoded=x["encoded"], state=x.get("state"))
             terms, weights, record = self.forecast_terms(x, o, loss.usable(x["b"], x["y"]))
             value, log = loss.total(terms, weights)
             return value, {**log, **record}
@@ -586,19 +641,30 @@ class Course:
             terms, weights, record = self.forecast_terms(x, o, keep)
             common = self.common(o, x, keep)
             wear, detail = self.wear_loss(o, x)
-            s = net.state(o["v"].detach(), o["now"], x["b"])
-            terms.update(progression=wear, integrity=common["integrity"], diversity=common["diversity"], robust=self.redundant(o, x, parts),
-                         classes=loss.classes(o, x["y"], x["b"], x["weight"]), state_wear=loss.state_wear(o, x["y"], x["b"], x["weight"], self.facts),
-                         sequence=loss.sequence(s, x["b"], x["end"], net, len(self.role.fit), only=x["natural"])[0], order=net.state_wear.order_penalty())
-            weights.update({k: getattr(w, k) for k in ("progression", "integrity", "diversity", "robust", "classes", "state_wear", "sequence", "order")})
+            terms.update(progression=wear, integrity=common["integrity"], diversity=common["diversity"], robust=self.redundant(o, x, parts))
+            if bool(net.filtering):  # not in the arm without a state model
+                s = net.state(o["v"].detach(), o["now"], x["b"], o["expected"])
+                terms.update(classes=loss.classes(o, x["y"], x["b"], x["weight"]), state_wear=loss.state_wear(o, x["y"], x["b"], x["weight"], self.facts),
+                             sequence=loss.sequence(s, x["b"], x["end"], net, len(self.role.fit), only=x["natural"], exact=self.how.likelihood == "exact")[0],
+                             order=self.ordered(o, x))
+            weights.update({k: getattr(w, k) for k in ("progression", "integrity", "diversity", "robust", "classes", "state_wear", "sequence", "order") if k in terms})
             if w.late_factors:
                 terms["factors"] = loss.factors(o["encoded"], x["b"], net, x["reference"], x["weight"], x["unit"], self.how.pretrain.covariance)[0]
                 weights["factors"] = w.late_factors
             if update % (5 * per) == 0:
                 self.report.setdefault("conflicts", []).append(dict(stage=name, update=update, **gradient_audit.conflicts(net, terms, weights)))
             value, log = loss.total(terms, weights)
+            if self.how.combine == "project":
+                value = value + gradient_audit.projected(net, terms, weights)
             return value, {**log, **record, **plain(detail, "wear")}
-        self.stage(name, rates, step, lambda: self.score(parts), start=True)
+        before = next((h["monitor_rank"] for h in self.report.get("P9a", {}).get("history", ()) if "monitor_rank" in h), None) if name == "P9b" else None
+
+        def kept(record):
+            """Refuses an epoch whose measurements have collapsed to under half of the directions they had before P9."""
+            nonlocal before
+            before = record["rank"] if before is None else before
+            return record["rank"] >= 0.5 * before
+        self.stage(name, rates, step, lambda: self.score(parts), start=True, accept=kept)
         self.report[name]["fitted"] = self.dynamics()
 
     def P9a(self):

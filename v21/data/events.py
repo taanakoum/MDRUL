@@ -37,9 +37,9 @@ class Spec:
         return self.onset <= op < self.onset + self.length
 
 
-def draw(rng, passes, report="clauses"):
+def draw(rng, passes, report="clauses", families=FAMILIES):
     """One altered replay: family, severity and burst drawn as registered (V21-D4)."""
-    family, severe = str(rng.choice(FAMILIES)), bool(rng.random() < 0.5)
+    family, severe = str(rng.choice(families)), bool(rng.random() < 0.5)
     length = int(rng.choice(BURSTS))
     onset = int(rng.integers(1, max(2, passes - length + 1)))
     level = "severe" if severe else "moderate"
@@ -103,19 +103,31 @@ def _chip_sentence(tool, k, other):
     return clauses.chip(chips[rows[k - 1][1]]["values"], early, other)
 
 
+def quoted(tool, k, spec):
+    """Whose chips the report at pass index k describes, as an index like k: its own, or with a contradiction the first pass."""
+    return 1 if k > 2 and spec.contradict and spec.hit(_passes(tool)[k][2]) else k
+
+
+@lru_cache(maxsize=None)
+def _chip_numbers(tool, k):
+    """The numbers behind that sentence: four statistics and their change from the first four passes (control of handbook 4.4)."""
+    rows, chips = _passes(tool), load("chips")
+    op = {e["event_id"]: e["operation"] for e in released()[tool]}
+    now = np.asarray(chips[rows[k - 1][1]]["values"], float)
+    return np.r_[now, now - np.nanmedian([chips[r[1]]["values"] for r in rows[:k] if op[r[0]] <= EARLY], 0)]
+
+
 def _text(tool, k, force_name, spec):
     """{slot: sentence} for a report with every source alive. Contradictions quote the opposite end of the life seen so far."""
     rows, other = _passes(tool), spec.report == "paraphrase"
     n, t = rows[k][2], rows[k][3]
     said = {"clock": clauses.clock(n, t, other), "force": clauses.force(load(force_name)[rows[k][1]]["absolute"], other)}
     if k:
-        said["chip"] = _chip_sentence(tool, k, other)
+        said["chip"] = _chip_sentence(tool, quoted(tool, k, spec), other)
     if spec.contradict and spec.hit(n):
         past = [r for r in rows[:k] if r[4]]
         texts = {clauses.force(load("force-clean")[r[1]]["absolute"]) for r in past} - {said["force"], ""}
         said["force"] = sorted(texts)[0] if texts else clauses.IMPLAUSIBLE
-        if k > 1:
-            said["chip"] = _chip_sentence(tool, 1 if k > 2 else k, other)
     return said
 
 
@@ -146,7 +158,8 @@ def _report(tool, k, key, t, h, chip, force_name, spec):
             if spec.report == "status" or not said.get(slot) or (slot == "force" and not force) or (slot == "chip" and not chips):
                 continue
             x[j], on[j] = store[said[slot]], True
-        return Reading("T", key + "/report", t, payload("T", x[:1], np.ones(1, bool), slots=x, slot_on=on))
+        numbers = dict(chips=_chip_numbers(tool, quoted(tool, k, spec)), chip_age=t - _passes(tool)[k - 1][3]) if on[2] else {}
+        return Reading("T", key + "/report", t, payload("T", x[:1], np.ones(1, bool), slots=x, slot_on=on, **numbers))
     if chip is None:
         return Report(key + "/report", (h,), {(h,): told(True, False)})
     return Report(key + "/report", (h, chip), {(h, chip): told(True, True), (h,): told(True, False), (chip,): told(False, True)})

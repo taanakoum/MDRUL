@@ -29,18 +29,21 @@ def initial(log_weight, phases, batch, start=None):
 
 
 def run(start, kernels, log_emission, state, fresh, valid):
-    """start [B, D, J]; kernels [B, L, D, J, J]; log_emission [B, L, K] per macro state; state [J] maps phase to state.
+    """start [B, D, J]; kernels [B, L, D, J, J]; log_emission [B, L, K] per macro state, or [B, L, D, K] where it also
+    depends on the speed node; state [J] maps phase to state.
 
     fresh: events with a measurement. An event without one only lets time pass; a padded event does nothing."""
-    log_b = torch.where(fresh[..., None], log_emission.double(), 0.0)[..., state]
-    top = log_b.amax(-1).detach()
-    b = (log_b - top[..., None]).exp()
+    if log_emission.ndim == 3:
+        log_emission = log_emission[:, :, None]
+    log_b = torch.where(fresh[..., None, None], log_emission.double(), 0.0)[..., state]
+    top = log_b.amax((-1, -2)).detach()
+    b = (log_b - top[..., None, None]).exp()
     mass, priors, posts, steps, survivals = start, [], [], [], []
     for i in range(valid.shape[1]):
         moved = torch.einsum("bdl,bdlj->bdj", mass, kernels[:, i])
         s = moved.sum((1, 2))
         prior = moved / s[:, None, None]
-        joint = prior * b[:, i, None]
+        joint = prior * b[:, i]
         z = joint.sum((1, 2))
         post = joint / z[:, None, None]
         on = valid[:, i]
