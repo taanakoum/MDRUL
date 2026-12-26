@@ -21,6 +21,7 @@ import torch
 from torch import nn
 
 from v21.data.streams import VERSIONS, take
+from v21.models.factors import FORCE_SLOT
 from v21.models.network import ALL, CUT, Design, Network, pick, put
 from v3.adapters.stochastic import StochasticFactors
 from v3.distributions.law import Lognormal, Mixture
@@ -111,9 +112,11 @@ class MDRUL(nn.Module):
         if self.factors is not None:
             self.ref.factors = self.factors  # the V2.1 code reads the parts through the same interface
             self.factors = None
+        self.encoders = None  # an AdaptiveEncoders, set by the course where the arm trains encoders
         self.register_buffer("filtering", torch.tensor(False))   # after P5a: the state model answers
         self.register_buffer("personal", torch.tensor(False))    # after P5b.0: learned generator and emission are in use
         self.register_buffer("valuing", torch.tensor(False))     # after P8a: predicted usefulness enters the gates
+        self.register_buffer("early_scale", torch.tensor([math.log(facts["life_s"] / 200), 1.0], dtype=torch.float64))  # centre and spread of log(life / 100 s)
         self.off = [BLOCKS[k] for k in s.without.split("+") if k]
 
     # ---- before the loop ---------------------------------------------------------------------------------------------
@@ -222,8 +225,7 @@ class MDRUL(nn.Module):
         quality = torch.cat((q, known.mean(-1, keepdim=True), new.float()[..., None], age[..., None]), -1)
         if self.settings.rejection == "blind":  # nothing of a candidate may be seen before it is refused
             v, quality = v * ~new[..., None], torch.cat((quality[..., :6] * ~new[..., None], quality[..., 6:]), -1)
-        x = self.utility.inputs(st["context"], slow, v, on, quality)
-        return self.utility(x), x, v, on
+        return self.utility(self.utility.inputs(st["context"], slow, v, on, quality)), v, on, quality
 
     def observation(self, e, i, now):
         """[..., 16] from new force recordings and photos alone; the fresh pass of the graph adds to the first 32 of the 83."""
@@ -270,7 +272,7 @@ class MDRUL(nn.Module):
         fresh_family, raw, chosen = new_root > 0, None, None
         value = None
         if self.utility is not None:
-            raw, _, v, on = self.value(e, time, st, slow, idx, fresh_family)
+            raw, v, on, local = self.value(e, time, st, slow, idx, fresh_family)
             if bool(self.valuing):
                 value = self.utility.location(raw).float() * r.gates.value_scale
                 if s.rejection != "soft":
@@ -320,7 +322,8 @@ class MDRUL(nn.Module):
                    gamma=after["gamma"], common=(w * level).sum(-1), held=idx["latest"])
         wide = lambda x, y: there.view(*there.shape, *[1] * (y.ndim - 2)).expand_as(y)  # noqa: E731
         state = {k_: torch.where(wide(there, new[k_]), new[k_], st[k_]) for k_ in STATE}
-        info = dict(z=z, any=now["any"], pattern=now["pattern"], quality=quality.view(*i.shape, 8), readout=task["h"], context=task["context"], trust=task["r"], prior_gamma=before["gamma"],
+        info = dict(z=z, moved=prior_level - st["level"], b_slow=st["slow"], b_faded=slow, b_context=st["context"], b_common=st["common"],
+                    b_gamma=st["gamma"], any=now["any"], pattern=now["pattern"], quality=quality.view(*i.shape, 8), readout=task["h"], context=task["context"], trust=task["r"], prior_gamma=before["gamma"],
                     macro=after["macro"], gamma=after["gamma"], node=node, speed_mean=after["speed_mean"], speed_var=after["speed_var"],
                     entropy=after["entropy"], surprise=score.view(i.shape), gain=gain.view(*i.shape, 96), prior_level=prior_level, new=any_new,
                     any_family=fresh_family, sources=task["available"])
@@ -328,7 +331,7 @@ class MDRUL(nn.Module):
             info.update(log_like=log_like, evidence=evidence, crossed=after["crossed"], prior_crossed=before["crossed"], fallback=after["fallback"], adjust=g,
                         generator=q_matrix)
         if raw is not None:
-            info["value"] = raw
+            info.update(value=raw, source_v=v, source_on=on, source_quality=local)
         if chosen is not None:
             info["chosen"] = chosen
         return state, info, task, graph
@@ -421,6 +424,62 @@ class MDRUL(nn.Module):
             info = row if info is None else {k: torch.where(last.view(*last.shape, *[1] * (row[k].ndim - 2)), row[k], info[k]) for k in row if torch.is_tensor(row[k])}
         return dict(info, state=st, bank=bank, direct=self.assemble(info, st))
 
+    def captures(self, b, i, at, keep, version=None, told=None):
+        """What a reader finds at events i [B, L] if the sources withheld between `at` and each row's own forecast never came: the
+        newest capture of every family, the two before it, the newest earlier one of the block, and the newest force clause."""
+        length = b["valid"].shape[1]
+        t, row = torch.arange(length), torch.arange(length)[:, None]
+        came = (t <= i[..., None]) & (i >= 0)[..., None]
+        zone = (t > at[..., None]) & (t <= row)                       # delivered since the previous forecast of the row
+        latest, memory = [], []
+        for m in range(3):
+            stays = keep[m] if m < 2 else version is not None or keep == ALL
+            on = (b["fresh"][..., m] & b["valid"])[:, None] & came & (~zone | stays)
+            if m == 2 and version is not None:                       # a report that could not have been written stays away too
+                on = on & (~zone | told[:, None])
+            place = torch.where(on, t, -1)
+            top = place.topk(min(3, length), -1).values
+            top = torch.cat((top, top.new_full((*top.shape[:-1], 3 - top.shape[-1]), -1)), -1)
+            block = take(b["block"], i)
+            same = torch.where(on & (b["block_of"][..., m][:, None] == block[..., None]) & (t != top[..., :1]), t, -1).amax(-1)
+            same = torch.where((block > 0) & (same != top[..., 1]) & (same != top[..., 2]), same, -1)
+            got = torch.cat((top, same[..., None]), -1)
+            if m == 2 and version is not None:
+                got = torch.where((got > at[..., None]) & (got <= row) & (got >= 0), got + version, got)
+            latest.append(got[..., 0]), memory.append(got[..., 1:])
+        clause = (b["slot_mask"][..., FORCE_SLOT] & b["valid"])[:, None] & came & (~zone | keep[0])
+        return dict(latest=torch.stack(latest, -1), memory=torch.stack(memory, -2), clause=torch.where(clause, t, -1).amax(-1))
+
+    def follow(self, b, o, r, keep, hops=2):
+        """Carries the replays r of `branch` on through the next scheduled forecasts, with everything that is delivered later as it was;
+        what was withheld stays withheld. Yields the position of that forecast for every row [B, L] (-1: none) and the rows there.
+        A later report keeps the share of new roots that it had in the true delivery."""
+        keep, e, length = tuple(map(bool, keep)), o["encoded"], b["valid"].shape[1]
+        retold = keep != ALL and (keep[0] or keep[2])
+        source, trust, version, told = (r["bank"] if retold else e), o["trust_table"], None, None
+        if retold:
+            trust = trust.repeat(1, 1 + len(VERSIONS), 1)
+            version = length * (1 + VERSIONS.index(keep))
+            told = source["token_mask"][:, version: version + length, 25:].any(-1)
+        q, t = b["query"] & b["valid"], torch.arange(length)
+        later = torch.where(q, t, length).flip(1).cummin(1).values.flip(1)              # the forecast at or after every event
+        later = torch.cat((later[:, 1:], torch.full((len(q), 1), length)), 1)
+        later = torch.where(later < length, later, -1)
+        direct, root = self.ref.direct(b), b["unconsumed"] * (b["fresh"] & b["valid"][..., None])
+        st, at, here = r["state"], b["last_query"], torch.where(q, t, -1)
+        for _ in range(hops):
+            here = torch.where(here >= 0, take(later, here), -1)
+            seg, info = take(b["segment"], here).masked_fill((here < 0)[..., None], -1), None
+            for j in range(seg.shape[-1]):
+                i = seg[..., j]
+                idx = self.captures(b, i, at, keep, version, told)
+                idx.update(new=torch.where(idx["latest"] >= 0, idx["latest"] % length, -1) > take(b["last_query"], i)[..., None], gap=take(b["gap"], i))
+                now = {k: take(x, i) for k, x in direct.items()}
+                st, row, _, _ = self.step(b, source, st, o["who"], i, idx, now, take(root, i), trust)
+                last = (i == here) & (i >= 0)
+                info = row if info is None else {k: torch.where(last.view(*last.shape, *[1] * (row[k].ndim - 2)), row[k], info[k]) for k in row if torch.is_tensor(row[k])}
+            yield here, dict(info, state=st, direct=self.assemble(info, st))
+
     # ---- laws --------------------------------------------------------------------------------------------------------
     def neural(self, direct, macro, who_speed, log_prior):
         """Law of the remaining life from the direct branch alone. direct [Q, 160], macro [Q, D, 4], who_speed and log_prior [Q, D]."""
@@ -441,7 +500,7 @@ class MDRUL(nn.Module):
     def provisional(self, direct):
         """One lognormal that reads the direct numbers, before the experts exist."""
         out = self.early(direct).double()
-        m0, s0 = self.experts.m0, self.experts.s0
+        m0, s0 = self.early_scale
         spread = 0.05 + 1.95 * torch.sigmoid(out[..., 1] + math.log(0.95 / 1.0))
         return Mixture(torch.zeros((*out.shape[:-1], 1), dtype=torch.float64), Lognormal((m0 + s0 * out[..., 0])[..., None], (s0 * spread)[..., None]))
 

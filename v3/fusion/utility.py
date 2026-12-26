@@ -25,7 +25,7 @@ def positive_probability(a, b):
 class Usefulness(nn.Module):
     """[context 16, projected memory 64, own summary 64, mean of the others 64, quality 8, task code 8] -> 64 -> 32 -> out."""
 
-    def __init__(self, kind="student", tasks=2, opportunities=1):
+    def __init__(self, kind="student", tasks=1, opportunities=1):
         super().__init__()
         if kind not in KINDS:
             raise ValueError(kind)

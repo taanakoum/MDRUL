@@ -47,6 +47,11 @@ class StochasticFactors(Factors):
             delattr(self, old)
         self.noise, self.seen = None, []
 
+    @property
+    def shared(self):
+        """The three maps to the shared part, as V2.1's pretraining asks for them: their means."""
+        return [lambda z, m=m: self.refine[m].law(z)[0][..., :32] for m in range(3)]
+
     def free(self, sd):
         """Parts whose spread is used in this arm."""
         if self.adapter == "stochastic":

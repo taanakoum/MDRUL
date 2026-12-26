@@ -34,6 +34,14 @@ class Innovation(nn.Module):
         self.expect = mlp(112, 64, 32)
         self.fast, self.slow = cell(24, 32), cell(92, 96)
         self.gain = mlp(124, 64, 1 if gain == "scalar" else 96) if gain != "unit" else None
+        self.register_buffer("center", torch.zeros(16))
+        self.register_buffer("scale", torch.ones(16))
+
+    @torch.no_grad()
+    def rescale(self, times, plus):
+        """The observation got a new scale, old = new * times + plus: the memory keeps reading it on the scale it was trained on."""
+        self.center += self.scale * plus
+        self.scale *= times
 
     def decay(self, fast, slow, gap_s, wall_hours=None):
         """An unknown wall gap (None or NaN) leaves the fast memory as it is; the caller reports the missing clock."""
@@ -51,6 +59,7 @@ class Innovation(nn.Module):
         """Standardized difference between the fresh observation and what the prior memory expected, and its score per event
         (against the detached observation). Zero where nothing was measured."""
         m, s = self.expected(slow, context)
+        z = z * self.scale + self.center
         e = (z.detach() - m) / s
         score = (s.log() + e.square() / 2).mean(-1)
         return ((z - m) / s).clamp(-CLIP, CLIP) * on[:, None], score * on

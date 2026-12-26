@@ -15,6 +15,7 @@ from functools import lru_cache
 import numpy as np
 import torch
 
+from data import corruption
 from data.features import encoder, folder, load, raw, rid
 from v3.encoders.adaptive import ForceTail, ImageTail, text_depths
 from v21.data import bank, clauses
@@ -30,7 +31,9 @@ def address(x):
 @lru_cache
 def banks(kind):
     """Names in a fixed order; a bank counts even where it is not extracted, so row numbers never move."""
-    return (f"{kind}-clean", *bank.names(kind)) if kind != "text" else ("text",)
+    if kind == "text":
+        return ("text",)
+    return (f"{kind}-clean", *bank.names(kind), *((f"image-mild-{i}" for i in range(4)) if kind == "image" else ()))
 
 
 @lru_cache
@@ -64,6 +67,30 @@ def annotate(s):
             if x is not None:
                 out[i, 6 + j] = places("text")[address(x)]
     return dict(s, release=out)
+
+
+def passes(role, tools, n):
+    """[U, n, 22] rows for the table of passes used in pretraining: force, photo, four clauses, four clauses in the other wording
+    (columns 6 to 9), and at 18 to 21 the four lightly relit photos."""
+    out = np.full((len(tools), n, 22), -1)
+    for k, u in enumerate(tools):
+        s = role.item(u, whole=True).stream
+        ends, mild, words = np.flatnonzero(s["query"]), role.source.mild(u), role.source.other_words(u)
+        photo_at = {int(s["operation"][j]): j for j in np.flatnonzero(s["fresh"][:, 1])}
+        for p, j in enumerate(ends):
+            name, i = s["events"][j].removesuffix("/delayed"), photo_at.get(int(s["operation"][j]), -1)
+            if s["fresh"][j, 0]:
+                out[k, p, 0] = places("force")[address(s["force_x"][j])]
+            if i >= 0:
+                out[k, p, 1] = places("image")[address(s["image_x"][i])]
+                for v, x in enumerate(mild.get(s["events"][i].removesuffix("/delayed"), ())):
+                    out[k, p, 18 + v] = places("image")[address(x)]
+            for c in range(4):
+                if s["slots"][j] is not None and s["slot_mask"][j, c]:
+                    out[k, p, 2 + c] = places("text")[address(s["slots"][j][c])]
+                if name in words and words[name][1][c]:
+                    out[k, p, 6 + c] = places("text")[address(words[name][0][c])]
+    return torch.from_numpy(out)
 
 
 class Store:
@@ -131,7 +158,12 @@ class Store:
         net, rows = self.backbone("image"), {rid(e): e for e in bank.photos()}
         for i in only:
             with Image.open(raw() / rows[i]["source_id"]) as im:
-                im = im.convert("RGB") if name == "image-clean" else bank.image(im, *name.split("-")[1:], rows[i]["source_hash"])
+                _, what, *level = name.split("-")
+                im = im.convert("RGB")
+                if what == "mild":
+                    im = corruption.mild(im, int(level[0]), rows[i]["source_hash"])
+                elif what != "clean":
+                    im = bank.image(im, what, level[0], rows[i]["source_hash"])
             first, x = ImageTail.prefix(net, image_transform(im)[0][None])
             yield dict(first=first.numpy(), x=x.numpy())
 

@@ -247,7 +247,8 @@ class AdaptiveEncoders(nn.Module):
         super().__init__()
         if level not in ("E0", "E1", "E2"):
             raise ValueError(level)
-        self.level, self.families = level, tuple(families)
+        self.level, self.families, self.weights = level, tuple(families), {}
+        self.rest(False)
         self.tails, self.mixes = nn.ModuleDict(), nn.ModuleDict()
         if level == "E0":
             return
@@ -258,31 +259,53 @@ class AdaptiveEncoders(nn.Module):
         for kind, width in dict(force=256, image=384, text=1024).items():
             self.mixes[kind] = LayerMix(width, mix)
 
+    def features(self, kind, where, store):
+        """Mixed features of the releases named by `where` [...] (rows of the store, -1 for none) -> [..., tokens]; zero for none.
+        A release that occurs several times is computed once."""
+        on, shape = where >= 0, dict(force=(3, 4, 256), image=(9, 384), text=(1024,))[kind]
+        if not on.any():
+            return torch.zeros((*where.shape, *shape))
+        rows, back = where[on].unique(return_inverse=True)
+        if self.resting:
+            have = self.memo.setdefault(kind, {})
+            todo = [r for r in rows.tolist() if r not in have]
+            with torch.no_grad():
+                for lo in range(0, len(todo), 32):
+                    have.update(zip(todo[lo: lo + 32], self.compute(kind, torch.tensor(todo[lo: lo + 32]), store, shape).unbind(0)))
+            x = torch.stack([have[r] for r in rows.tolist()])
+        else:
+            x = self.compute(kind, rows, store, shape)
+        return x.new_zeros((*where.shape, *shape)).index_put((on,), x[back])
+
+    def compute(self, kind, rows, store, shape):
+        got = store.get(kind, rows)
+        x, mask = self.tails[kind](*got) if kind in self.tails else (got[0][:, :, None], torch.ones(len(rows), 1, dtype=torch.bool))
+        x, self.weights[kind] = self.mixes[kind](x, mask)
+        return (x * mask[..., None]).reshape(len(rows), *shape)
+
+    def rest(self, on=True):
+        """While the encoders rest, every release is computed once. Called again after every change of their weights."""
+        self.resting, self.memo = on, {}
+
     def forward(self, b, store):
-        """The batch with force, photo and clause features (also those of alternative status clauses) recomputed from the cached prefix; gradients reach the trained weights."""
+        """A batch of streams with every feature recomputed from the cached prefix; gradients reach the trained weights.
+        b["release"] [B, L, 12]: rows of the force recording, the photo, four clauses and six status clauses."""
         if self.level == "E0":
             return b
-        out = dict(b)
-        where = b["release"]  # [B, L, 12]: rows in the store of the force recording, the photo, four clauses and six status clauses; -1: none
-        self.weights = {}
-        for kind, column, key in (("force", 0, "force_x"), ("image", 1, "image_x")):
-            on = where[..., column] >= 0
-            if on.any():
-                rows, back = where[..., column][on].unique(return_inverse=True)
-                x, mask = self.tails[kind](*store.get(kind, rows))
-                x, self.weights[kind] = self.mixes[kind](x, mask)
-                x = x * mask[..., None]
-                x = x.unflatten(1, (3, 4)) if kind == "force" else x
-                out[key] = b[key].new_zeros(b[key].shape).index_put((on,), x[back])
-        on = where[..., 2:] >= 0
-        if on.any():
-            rows, back = where[..., 2:][on].unique(return_inverse=True)
-            got = store.get("text", rows)
-            x, mask = self.tails["text"](*got) if "text" in self.tails else (got[0][:, :, None], torch.ones(len(rows), 1, dtype=torch.bool))
-            x, self.weights["text"] = self.mixes["text"](x, mask)
-            full = b["slots"].new_zeros(*on.shape, x.shape[-1]).index_put((on,), x[back][:, 0])
-            out["slots"], out["alt_status"] = full[..., :4, :], full[..., 4:, :]
-        return out
+        w = b["release"]
+        text = self.features("text", w[..., 2:12], store)
+        return dict(b, force_x=self.features("force", w[..., 0], store), image_x=self.features("image", w[..., 1], store),
+                    slots=text[..., :4, :], alt_status=text[..., 4:, :])
+
+    def passes(self, x, store):
+        """The same for the pass table of pretraining, whose rows also hold a second wording and four relit photos."""
+        if self.level == "E0":
+            return x
+        w = x["release"].masked_fill(~x["valid"][..., None], -1)
+        text = self.features("text", w[..., 2:10], store)
+        photo = self.features("image", torch.cat((w[..., 1:2], w[..., 18:22]), -1), store)
+        return dict(x, force_x=self.features("force", w[..., 0], store), image_x=photo[..., 0, :, :], mild=photo[..., 1:, :, :],
+                    slots=text[..., :4, :], words=text[..., 4:, :])
 
     def groups(self):
         """Parameters by kind: mixture, low-rank updates, original weights that E2 has opened."""

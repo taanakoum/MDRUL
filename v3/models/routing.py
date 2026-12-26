@@ -174,7 +174,7 @@ class Endpoint(nn.Module):
     def __init__(self):
         super().__init__()
         self.enter = mlp(128, 64)
-        self.past, self.shape = mlp(64, 16, 1, zero=True), mlp(64, 2, zero=True)
+        self.past, self.shape = mlp(64, 16, 1, zero=True, act=nn.GELU), mlp(64, 2, zero=True)
 
     def forward(self, x, exposure_s):
         h = F.silu(self.enter(x))
