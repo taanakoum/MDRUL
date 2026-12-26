@@ -63,7 +63,8 @@ def forecasts(course, tools, specs):
             x, o = course.predictions([i])
             s, r = o["state"], o["read"]
             more = dict(gamma=s["gamma"], node=s["node"], prior=o["prior"], integrity=r["r"], weight=r["w"], used=o["used"], state_wear=o["state_wear"], base_log_a=x["base"]["log_a"],
-                        base_m=x["base"]["m"], base_s=x["base"]["s"], pattern=o["now"]["pattern"], block=x["b"]["block"], correction=o["correction"], gate=o["gate"])
+                        base_m=x["base"]["m"], base_s=x["base"]["s"], pattern=o["now"]["pattern"], block=x["b"]["block"], new=x["b"]["latest"] > x["b"]["last_query"][..., None],
+                        speed_mean=s["speed_mean"], speed_var=s["speed_var"], correction=o["correction"], gate=o["gate"])
             if o["wear"] is not None:
                 more.update({k: o["wear"][k] for k in ("wear", "prior_wear", "mean_rate", "rate_sd")})
             if course.valued:

@@ -112,6 +112,8 @@ class Runner(Short):
             r = rows["T106", "natural"]
             self.assertFalse(set(r) & set(records.FORBIDDEN))
             self.assertTrue(np.isfinite(records.lifetime(r).mean().numpy()).all() and r["gamma"].shape[1] == 4)
+            self.assertEqual((r["new"].dtype, r["new"].shape), (np.dtype(bool), (len(r["events"]), 3)))
+            self.assertTrue((r["new"][:, 0] == (r["pattern"] % 2 == 1)).all())  # force arrives with its own pass end
             done = json.loads((out / "done.json").read_text())
             self.assertEqual(done["keys"].keys(), head["keys"].keys())
             with mock.patch.object(stages, "Course", side_effect=AssertionError("finished jobs are not repeated")):
