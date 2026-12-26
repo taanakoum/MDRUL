@@ -1,5 +1,7 @@
 """Changing the gate, the deliveries and the information of a finished network (experiments V21-N1 to N3)."""
+import tempfile
 import unittest
+from pathlib import Path
 
 import data.source  # noqa: F401
 import numpy as np
@@ -8,7 +10,7 @@ import torch
 from tests.test_v21_course import course
 from tests.test_v21_pretrain import MONITOR
 from v21.evaluation import interventions as iv
-from v21.evaluation import records
+from v21.evaluation import records, studies
 from v21.training import crossfit, stages
 from v21.training.usefulness import Scorer
 
@@ -138,6 +140,60 @@ class Interventions(unittest.TestCase):
         self.assertTrue((np.diff(s["survival"][:, 0]) < 1e-9).all())  # having survived longer can only speak for a slower tool
         self.assertGreater(abs(s["force"] - s["survival"]).max(), 1e-6)
         self.assertGreater(abs(s["photo"] - s["force"]).max(), 1e-6)
+
+
+class Studies(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.c = ready()
+        cls.c.role.labels = None  # as for a validation tool: the role holds no outcome of it
+        cls.rows, cls.more = studies.study(cls.c, [U], draws=2, passes=(4,))
+
+    def test_files_and_scores(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "x.npz"
+            records.write(path, {}, self.rows)
+            _, rows = records.read(path)
+        own = rows[U, "own#0"]
+        y = {e: 1500.0 - t for e, t in zip(own["events"], own["tau_s"])}
+        got = studies.gate_effect(rows, U, y)
+        nll, mae = studies.losses(own, y)
+        two = [studies.losses(rows[U, f"usefulness shuffled#{i}"], y) for i in range(2)]
+        self.assertAlmostEqual(got["usefulness shuffled"]["nll"], np.mean([v[0].mean() for v in two]) - nll.mean(), places=9)
+        self.assertAlmostEqual(got["usefulness shuffled"]["mae_s"], np.mean([v[1].mean() for v in two]) - mae.mean(), places=6)
+        d = got["force recording lost"]
+        self.assertAlmostEqual(d["interaction"], d["both"] - d["neural"] - d["physical"])
+        self.assertEqual({k for k in got if k.startswith("usefulness of")} >= {"usefulness of force", "usefulness of photo"}, True)
+        table = studies.over_tools([{U: got}, {U: got}])
+        self.assertAlmostEqual(table["equal weights"]["nll"]["mean"], got["equal weights"]["nll"])
+        self.assertEqual(table["equal weights"]["nll"]["tools"], 1)
+
+    def test_repeats(self):
+        r = studies.repeated(self.more)
+        self.assertGreater(r["second recording"]["next pass"]["mean_s"]["max"], 1e-2)
+        self.assertIn("unchanged", r["report repeated"])
+
+    def test_ranking_by_speed(self):
+        rng, readings, numbers = np.random.default_rng(0), {}, {}
+        for i in range(8):
+            t, b, v = np.arange(1, 25) * 100.0, np.arange(24) % 4 + 1, np.exp(0.3 * (i - 4))
+            readings[f"T{i}"] = t, b, 30 + v * t / 100 + 5 * (b == 2)
+            speeds = np.stack([np.linspace(0, 0.3 * (i - 4), 24), np.ones(24)], 1)
+            numbers[f"T{i}"] = dict(speeds={k: (speeds if k == "force" else rng.normal(size=(24, 2))).tolist() for k in iv.INFORMATION})
+        r = studies.speed_ranks([numbers], readings)
+        self.assertAlmostEqual(r["force at 50%"]["rank_correlation"], 1)
+        self.assertLess(r["force at 50%"]["p_one_sided"], 0.01)
+        self.assertAlmostEqual(r["force at 50%"]["later_um_per_100s"]["T4"], 1.0)
+        self.assertLess(abs(r["survival at 50%"]["rank_correlation"]), 0.9)
+
+    def test_network_wear_against_readings(self):
+        t, b = np.arange(1, 25) * 100.0, np.arange(24) % 4 + 1
+        w = 30 + 2 * t / 100 + 5 * (b == 2)
+        r = dict(tau_s=t, wear=w, mean_rate=np.full(24, 2.0))
+        rows = studies.network_wear(r, (t, b, w))
+        self.assertLess(max(abs(x["error"]) for x in rows), 1e-9)
+        table = studies.wear_table(dict(T1=rows, T2=[dict(x, error=x["error"] + 3) for x in rows]))
+        self.assertAlmostEqual(table["network without readings", False, 0.5, "1-4"]["mean"], 1.5)
 
 
 if __name__ == "__main__":
