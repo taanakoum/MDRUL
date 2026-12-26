@@ -191,8 +191,8 @@ class Branches(Setup):
         late = {p.event for p in deliver(events, View("physical"))[self.whole["last_query"][q] + 1: q + 1]}
         lost, out = set(), []
         for e in events:
-            kind = 1 if e.key.endswith("/inspection") else 2 if e.key.endswith("/chip") else 0
-            if e.key.replace("/chip", "/inspection") in late and not keep[kind]:
+            kind = 1 if e.key.endswith("/image") else 2 if e.key.endswith("/chip") else 0
+            if e.key.replace("/chip", "/image") in late and not keep[kind]:
                 lost |= {r.key for r in e.raw}
         for e in events:
             report = e.report

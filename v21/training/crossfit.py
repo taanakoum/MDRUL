@@ -112,7 +112,10 @@ class Anchors:
 
     def scope(self, u):
         """The tools whose outcomes may shape a forecast for u."""
-        return tuple(v for v in self.fit if v != u)
+        out = tuple(v for v in self.fit if v != u)
+        if len(out) < 3:
+            raise ValueError(f"{u}: {len(out)} other fit tools; the errors of its forecast need three (each is forecast by two others)")
+        return out
 
     # ---- the forecast along one replayed stream ----
     def trace(self, u, s):

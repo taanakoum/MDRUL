@@ -77,7 +77,7 @@ def workshop(tools=4, seed=0, spread=0.3, rate=2.0, step_s=97.0, missing=0.25, n
         early, chips = [], []
         for i, (t, wear) in enumerate(rows):
             block, name = i % 4, f"{u}R{i // 4 + 1}B{i % 4 + 1}"
-            key, x = f"{name}/pass_end", level(wear + offsets[block])
+            key, x = f"{name}/end", level(wear + offsets[block])
             there = i < 2 or rng.random() >= missing
             a = np.round(d["absolute"] * x + rng.normal(0, noise, (3, 8)), 6)
             j = np.round(d["joint"] * x + rng.normal(0, noise, 12), 6)
@@ -102,7 +102,7 @@ def workshop(tools=4, seed=0, spread=0.3, rate=2.0, step_s=97.0, missing=0.25, n
                                                          quality=np.array([0, 0.01, 0.0, 7 + rng.normal(0, 0.2), 1.0])))
             chips.append(d["chip"] * x + rng.normal(0, 0.05, 4))
             hidden = payload("I", np.zeros((9, 384), np.float32), np.zeros(9, bool), chips=chips[-1])
-            events += [Event(f"{name}/inspection", i + 1, t, (photo,), query=False),
+            events += [Event(f"{name}/image", i + 1, t, (photo,), query=False),
                        Event(f"{name}/chip", i + 1, t, (Reading("I", f"chip:{u}-{i}", t, hidden),), query=False)]
             early.append(there)
             ids.append(key), tau.append(t), hashes.append(h if there else "")

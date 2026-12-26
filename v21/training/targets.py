@@ -19,15 +19,15 @@ def outcome(u, s, trace, labels):
     packets = [SimpleNamespace(event=e, query=q, time=t) for e, q, t in zip(s["events"], s["query"], s["time"])]
     out = join(packets, labels.tails[u], labels.eligible)
     wear, used, pair = np.full(n, np.nan), np.full(n, np.nan), np.full(n, -1)
-    last = {}
+    last, of = {}, lambda e: e.split("/")[0]  # T6R7B4/end and T6R7B4/image belong to one pass
+    readings = {of(k): v for k, v in labels.wear.items()}
+    sharpness = {of(k): v for k, v in labels.classes.items()}
     for i, e in enumerate(s["events"]):
-        name = e.removesuffix("/delayed").rsplit("/", 1)[0]
-        key = f"{name}/pass_end"
         photo = bool(s["fresh"][i, 1])
         # the reading taken after a pass supervises the estimate at its end and again once its photo is seen
-        if key in labels.wear and (s["query"][i] or photo):
-            wear[i] = labels.wear[key]
-            used[i] = labels.classes.get(key, np.nan)
+        if of(e) in readings and (s["query"][i] or photo):
+            wear[i] = readings[of(e)]
+            used[i] = sharpness.get(of(e), np.nan)
             b = s["block_of"][i, 1] if photo else s["block"][i]
             j = last.get((b, photo))
             if b and j is not None and s["time"][i] > s["time"][j]:
