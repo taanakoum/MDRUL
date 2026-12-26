@@ -48,8 +48,10 @@ class Emission(nn.Module):
         for k, part in enumerate(order.tensor_split(len(self.mean))):
             self.mean[k] = v[part].double().mean(0)
 
-    def forward(self, v, pattern, quality):
-        """v [..., 16]; pattern 1 force, 2 photo, 3 both (0: nothing, ignored); quality in [0, 1]. Returns [..., states]."""
-        mean = self.mean + self.offset[(pattern - 1).clamp_min(0)][..., None, :]
-        var = self.log_sd.exp().clamp(0.05, 10).square() + (self.nu() * (1 - quality.double())[..., None, None]).square()
+    def forward(self, v, pattern, quality, states=None):
+        """v [..., 16]; pattern 1 force, 2 photo, 3 both (0: nothing, ignored); quality in [0, 1]. Returns [..., states].
+        states: (means, log_sd) of other states read under the same source shifts and noise."""
+        mean, log_sd = (self.mean, self.log_sd) if states is None else states
+        mean = mean + self.offset[(pattern - 1).clamp_min(0)][..., None, :]
+        var = log_sd.exp().clamp(0.05, 10).square() + (self.nu() * (1 - quality.double())[..., None, None]).square()
         return -0.5 * ((v.double()[..., None, :] - mean).square() / var + var.log() + math.log(2 * math.pi)).sum(-1)

@@ -35,15 +35,15 @@ class Anchors(unittest.TestCase):
 
     def test_own_outcome_never_matters(self):
         """Changing a tool's own life changes the forecasts of the others and not its own."""
-        a = crossfit.Anchors(self.w.series, self.y, self.fit)
         w = synthetic.workshop(5, seed=2)
         w.life["T102"] *= 3
-        b = crossfit.Anchors(self.w.series, labels_of(w), self.fit)
-        for u in self.fit:
-            p, q = a.trace(u, self.s[u]), b.trace(u, self.s[u])
-            for k in ("log_a", "log_usage", "m", "s", "log_age", "raw"):
-                self.assertEqual(np.array_equal(p[k], q[k]), u == "T102", (u, k))
-            self.assertNotIn(u, a.scope(u))
+        for noise in ("seconds", "median"):
+            a, b = (crossfit.Anchors(self.w.series, y, self.fit, noise=noise) for y in (self.y, labels_of(w)))
+            for u in self.fit:
+                p, q = a.trace(u, self.s[u]), b.trace(u, self.s[u])
+                for k in ("log_a", "log_usage", "m", "s", "log_age", "raw"):
+                    self.assertEqual(np.array_equal(p[k], q[k]), u == "T102", (noise, u, k))
+                self.assertNotIn(u, a.scope(u))
         self.assertEqual(a.scope("T105"), tuple(self.fit))
         self.assertEqual(a.identity("T102")["sha256"], b.identity("T102")["sha256"])
         self.assertNotEqual(a.identity("T101")["sha256"], b.identity("T101")["sha256"])
@@ -65,9 +65,16 @@ class Anchors(unittest.TestCase):
         self.assertTrue(((t["s"] >= 0.05) & (t["s"] <= 4)).all())
 
     def test_damaged_force_moves_the_forecast(self):
-        a, s = crossfit.Anchors(self.w.series, self.y, self.fit), dict(self.s["T105"])
-        s["absolute"] = s["absolute"] + 1.0
-        self.assertFalse(np.allclose(a.trace("T105", s)["log_a"], a.trace("T105", self.s["T105"])["log_a"]))
+        s = dict(self.s["T105"], absolute=self.s["T105"]["absolute"] + 1.0)
+        for noise in crossfit.NOISE:
+            a = crossfit.Anchors(self.w.series, self.y, self.fit, noise=noise)
+            self.assertFalse(np.allclose(a.trace("T105", s)["log_a"], a.trace("T105", self.s["T105"])["log_a"]))
+
+    def test_mean_of_the_start_is_the_mean_life_left(self):
+        """The two mean-preserving forms put the mean of the lognormal at the point the residuals describe."""
+        for noise in ("mean", "seconds"):
+            t = crossfit.Anchors(self.w.series, self.y, self.fit, noise=noise).trace("T105", self.s["T105"])
+            np.testing.assert_allclose(t["log_a"] + t["m"] + t["s"] ** 2 / 2, t["log_a"], atol=1e-12)
 
     def test_spread_by_hand(self):
         m, s = crossfit.spread_of({"a": [0.0, 0.2], "b": [0.4]})
@@ -80,7 +87,7 @@ class Anchors(unittest.TestCase):
         """Median of the old lognormal given survival over the gap, against direct numerical inversion."""
         from scipy.stats import norm
         x = streams.collate([self.s["T101"]])
-        t = crossfit.stack([crossfit.Anchors(self.w.series, self.y, self.fit).trace("T101", self.s["T101"])], x["time"].shape[1])
+        t = crossfit.stack([crossfit.Anchors(self.w.series, self.y, self.fit, noise="seconds").trace("T101", self.s["T101"])], x["time"].shape[1])
         out = crossfit.transported(t, x)
         q = torch.nonzero(x["query"][0])[3:5, 0]
         for i in q.tolist():

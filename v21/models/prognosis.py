@@ -1,4 +1,6 @@
 """Remaining life: a calibrated physical forecast corrected by four state experts, then four time bands (handbook 8.8, 8.9)."""
+import copy
+
 import torch
 from torch import nn
 
@@ -86,12 +88,26 @@ class Prospective(nn.Module):
     """Auxiliary distribution of the absolute endpoint, including "already reached" (handbook 9.7).
 
     A wear threshold fitted afterwards can be passed unnoticed, so survival up to now is not known in use. Probability pi
-    that the endpoint lies behind, spread over the past by a beta density; the rest follows the usual residual forecast."""
+    that the endpoint lies behind, spread over the past by a beta density; the rest follows the usual residual forecast,
+    made here by the arm's own copy of the experts. The benchmark forecast is left as it is."""
 
-    def __init__(self):
+    def __init__(self, experts, tilt, free_gate, width):
         super().__init__()
+        self.experts, self.tilt, self.free_gate = copy.deepcopy(experts), copy.deepcopy(tilt), copy.deepcopy(free_gate)
         self.past = start(nn.Sequential(nn.Linear(64, 16), nn.GELU(), nn.Linear(16, 1)))
         self.shape = start(nn.Linear(64, 2))
+        self.register_buffer("mean", torch.zeros(1, width, dtype=torch.float64))   # what measurements after the endpoint look like
+        self.register_buffer("log_sd", torch.zeros(1, width, dtype=torch.float64))
+
+    @torch.no_grad()
+    def begin(self, net, by_tool):
+        """Starts from the finished network. by_tool: observations after the endpoint without their source shift, [N, width] each."""
+        for mine, theirs in ((self.experts, net.experts), (self.tilt, net.tilt), (self.free_gate, net.free_gate)):
+            if mine is not None:
+                mine.load_state_dict(theirs.state_dict())
+        mean = torch.stack([v.mean(0) for v in by_tool]).mean(0)
+        var = torch.stack([(v - mean).square().mean(0) for v in by_tool]).mean(0)
+        self.mean.copy_(mean), self.log_sd.copy_(0.5 * var.clamp(0.05**2, 100).log())
 
     def forward(self, h, exposure_s):
         logit = self.past(h)[..., 0].double()
@@ -114,6 +130,11 @@ def absolute_nll(part, life, end_s, exposure_s):
     return -torch.where(past, torch.where(exposure_s > 0, behind, 0.0), ahead)
 
 
+def absolute_late(part, life, beyond_s):
+    """-log P(endpoint > now + beyond_s) for beyond_s >= 0: what a tool that was still sound at its last reading tells."""
+    return -(part["log_not"] + life.log_sf(beyond_s[..., None])[..., 0])
+
+
 def absolute_cdf(part, life, deadline_s, exposure_s):
     """P(endpoint <= deadline) at fixed absolute deadlines [..., H]; not differentiable in the beta shape."""
     from scipy.special import betainc
@@ -121,5 +142,5 @@ def absolute_cdf(part, life, deadline_s, exposure_s):
     e = exposure_s[..., None]
     x = (deadline_s / e.clamp_min(1e-9)).clamp(0, 1)
     past = torch.as_tensor(betainc(part["alpha"][..., None].detach().numpy(), part["beta"][..., None].detach().numpy(), x.numpy()))
-    after = 1 - life.sf((deadline_s - e).clamp_min(0))
+    after = (1 - life.sf((deadline_s - e).clamp_min(0))).clamp_min(0)  # rounding may leave -1e-16
     return part["log_pi"].exp()[..., None] * torch.where(deadline_s >= e, 1.0, past) + part["log_not"].exp()[..., None] * after

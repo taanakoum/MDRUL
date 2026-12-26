@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from v21.data import streams
-from v21.models import joint_filter
+from v21.models import joint_filter, prognosis
 from v21.models.network import Design, Network
 from v21.models.phase_generator import FLOOR, PhaseGenerator, inverse_softplus
 from v21.models.root_attention import diversity
@@ -22,8 +22,8 @@ from v21.training import crossfit, gradient_audit, loop, pretrain, store, target
 from v21.training.pretrain import Plan
 from v21.training.replays import collate, monitor_views
 
-CEILING = dict(P4=50, P5a=40, P5b=60, P6=35, P7=50, P8a=25, P8b=25, P9a=15, P9b=15)
-ORDER = ("P1", "P2", "P3", "P4", "P5a", "P5b", "P6", "P7", "P8a", "P8b", "P9a", "P9b")
+CEILING = dict(P4=50, P5a=40, P5b=60, P6=35, P7=50, P8a=25, P8b=25, P9a=15, P9b=15, PA=25)
+ORDER = ("P1", "P2", "P3", "P4", "P5a", "P5b", "P6", "P7", "P8a", "P8b", "P9a", "P9b", "PA")
 ADAPT, READ = ("adapters.", "factors."), ("operating.", "bypass.", "gates.integrity", "gates.fast", "gates.age", "attention.")
 HEADS = ("experts.", "tilt.", "free_gate.")
 WEAR = ("progression.", "state_wear.", "classes.")
@@ -172,6 +172,8 @@ class Course:
         disk: a store.Store for finished stages."""
         self.role, self.monitor, self.how, self.seed, self.epochs, self.log = role, tuple(monitor), how, seed, epochs, log
         self.design = design or Design()
+        if self.design.anchor not in ("none", role.kind):
+            raise ValueError(f"the network expects the {self.design.anchor} forecast, the role supplies {role.kind}")
         self.net = build(role, self.design, seed)
         self.facts, self.report = self.net.facts, {"facts": dict(self.net.facts)}
         self.reference = self.scorer = None
@@ -181,7 +183,7 @@ class Course:
         self.done = None
 
     # ---- the whole course --------------------------------------------------------------------------------------------
-    def run(self, until="P9b"):
+    def run(self, until="PA"):
         """Runs what is missing. Continues from the latest finished stage on disk, whichever arm produced it."""
         plan = [s for s in self.keys if store.SEQUENCE.index(s) <= store.SEQUENCE.index(until)]
         first = 0
@@ -339,6 +341,9 @@ class Course:
 
     # ---- P1 to P3 ----------------------------------------------------------------------------------------------------
     def pretraining(self):
+        if not self.how.pretrain.stages:  # the arm without pretraining: the adapters as they start are the reference
+            self.reference = Reference(self.net)
+            return
         p = pretrain.Pretraining(self.net, self.role, self.monitor, self.how.pretrain, self.seed, self.epochs)
         self.report.update(p.run(self.log))
         self.reference = Reference(self.net, p.after_first)
@@ -606,3 +611,69 @@ class Course:
         self.joint("P9b", {**({ADAPT: 3e-5} if gradual else {}), (*READ, "bottleneck.", "bridge.", *state_parts(self.net)): 1e-4, (*WEAR, *HEADS): 3e-4},
                    () if gradual else ("encoded",))
         self.forget("encoded", "state")
+
+    # ---- the endpoint may already lie behind --------------------------------------------------------------------------
+    def PA(self):
+        """Registered arm of handbook 9.7: the absolute endpoint, at every pass end including those after it, on a frozen
+        network. Only the arm's own heads learn, so the benchmark forecast cannot change."""
+        net, role = self.net, self.role
+        after = {u: self.later(u) for u in role.fit}
+        after = {u: v for u, v in after.items() if len(v)}
+        if not after:
+            raise ValueError("no fit tool was recorded past its endpoint: this arm has no support")
+        net.prospective.begin(net, list(after.values()))
+
+        def step(items, _):
+            whole = [role.item(i.tool, i.spec, whole=True) for i in items]
+            value, record = self.endpoint_loss(whole)
+            return value, record
+
+        def monitor():
+            each = [[float(self.endpoint_loss([role.item(u, v, whole=True)], plain=True)[0]) for v in monitor_views()] for u in self.monitor]
+            return float(np.mean([0.5 * r[0] + 0.5 * np.mean(r[1:]) for r in each]))
+        self.stage("PA", {("prospective.",): 1e-4}, step, monitor)
+        self.report["PA"].update(tools_past_endpoint=len(after), measurements_past_endpoint=sum(len(v) for v in after.values()))
+        self.forget("absolute")
+
+    def later(self, u):
+        """What the fit tool's direct measurements after its endpoint look like, without the shift of their sources."""
+        kind, exact, _, _ = self.role.labels.tails[u]
+        x = self.batch([self.role.item(u, whole=True)])
+        with resting(self.net):
+            now = self.net.direct(x["b"])
+            v = self.net.unshifted(self.net.observe(self.net.encode(x["b"]), now), now)
+            return v[now["any"] & (x["b"]["time"] >= exact)] if kind == targets.EXACT else v[:0].flatten(0, 1)
+
+    def whole(self, item):
+        """Frozen inputs of the absolute endpoint for one full recording."""
+        if "absolute" not in item.memo:
+            x, o = self.predictions([item])
+            with resting(self.net):
+                s = self.net.eight(o["state"], o["v"], o["now"], x["b"])
+            item.memo["absolute"] = dict(x=o["x"], evidence=o["evidence"], **s)
+        return item.memo["absolute"]
+
+    def absolute(self, items):
+        x = collate(items)
+        n = x["b"]["valid"].shape[1]
+        p = stored([self.whole(i) for i in items], n)
+        return x, p, self.net.absolute(x["b"]["time"], p["x"], p["evidence"], p, x["base"])
+
+    def endpoint_loss(self, items, plain=False):
+        x, _, o = self.absolute(items)
+        t, on = x["b"]["time"], x["b"]["valid"] & x["b"]["query"]
+        ends = [self.role.labels.tails[i.tool] for i in items]
+        exact = torch.tensor([e[0] == targets.EXACT for e in ends])[:, None]
+        end = torch.tensor([e[1] if e[0] == targets.EXACT else e[2] for e in ends], dtype=torch.float64)[:, None].expand_as(t)
+        keep = on & (exact | (t <= end))  # beyond the last sound reading of an unfinished tool nothing is known
+        nll = torch.where(exact, prognosis.absolute_nll(o, o["life"], end, t), prognosis.absolute_late(o, o["life"], (end - t).clamp_min(0)))
+        value = loss.reduce(nll, keep, x["weight"])
+        record = dict(endpoint=float(value.detach()), past=float((on & exact & (t >= end)).double().sum()))
+        if plain:
+            return value, record
+        value = value + self.how.weights.correction * loss.reduce(o["correction"], keep, x["weight"])
+        if self.how.weights.moments:
+            m = treatments.absolute_moments(o, x, self.facts)
+            if m is not None:
+                value, record["moments"] = value + self.how.weights.moments * m, float(m.detach())
+        return value, record

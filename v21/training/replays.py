@@ -28,7 +28,7 @@ class Released:
         from data.features import series
         from v21.data import clauses
 
-        self.report, self.train, self.texts = report, sorted(train), clauses.store()
+        self.report, self.train, self.texts = report, sorted(train), None if report in ("pooled", "none") else clauses.store()
         self.name = f"nonastreda-wear110/{report}" + ("/" + "-".join(self.train) if report == "shuffled" else "")
         self.tools = sorted(real.released())
         self.series = {u: series(u, real.released()[u]) for u in self.tools}
@@ -153,7 +153,7 @@ def severity(s, spec):
 class Replays:
     """All items of one role. fit: tools that train; labels: outcomes of the tools the role may learn from or be stopped by."""
 
-    def __init__(self, source, fit, labels=None, anchor="ridge", seed=0, pool=POOL, ends=True):
+    def __init__(self, source, fit, labels=None, anchor="ridge", seed=0, pool=POOL, noise="seconds"):
         self.source, self.fit, self.labels, self.seed, self.size = source, tuple(sorted(fit)), labels, seed, pool
         lives = [labels.tails[u] for u in self.fit]
         from models.prognostics import fit_lifetime
@@ -161,7 +161,7 @@ class Replays:
         self.lives = [exact if kind == EXACT else lower for kind, exact, lower, _ in lives]
         self.life = life
         self.assets = fit_assets(source.series, self.fit, float(100 * np.exp(life.mu + life.sigma**2 / 2)))
-        self.kind, self.anchors = anchor, crossfit.Anchors(source.series, labels, self.fit, anchor)
+        self.kind, self.noise, self.anchors = anchor, noise, crossfit.Anchors(source.series, labels, self.fit, anchor, noise)
         self.items = {}
 
     def item(self, u, spec=Spec(), whole=False):

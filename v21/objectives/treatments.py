@@ -49,6 +49,28 @@ def revisions(life, b, facts):
     return (1 - now) - prior, phi, on
 
 
+def tool_moments(d, phi, on, unit):
+    """Squared mean of phi (P_t - P_{t-1}) over tools, each tool averaged first; None with fewer than two tools."""
+    rows = [(d[unit == u][on[unit == u]][:, None] * phi[unit == u][on[unit == u]]).mean(0) for u in unit.unique() if on[unit == u].any()]
+    return torch.stack(rows).mean(0).square().sum() if len(rows) > 1 else None
+
+
+def absolute_moments(o, x, facts):
+    """The same for the arm that never assumes survival: P(endpoint <= D) at the same absolute D before and after. Only
+    deadlines still ahead are used, where no gradient of a beta distribution function is needed."""
+    b = x["b"]
+    at, h, t = b["last_query"], torch.tensor(DEADLINES_S, dtype=torch.float64), b["time"]
+    left = h - (t - take(t, at))[..., None]
+    pi, stay = o["log_pi"].exp(), o["log_not"].exp()
+    now = pi[..., None] + stay[..., None] * (1 - o["life"].sf(left.clamp_min(0)))
+    ever = (pi[..., None] + stay[..., None] * (1 - o["life"].sf(h.expand_as(left)))).detach()
+    before = take(ever, at)
+    on = (b["valid"] & b["query"] & (at >= 0))[..., None] & (left > 0)
+    seen = take((b["latest"] >= 0).double().mean(-1), at)
+    phi = torch.stack((torch.ones_like(before), before, (take(t, at) / facts["life_s"])[..., None].expand_as(before), seen[..., None].expand_as(before)), -1)
+    return tool_moments(now - before, phi, on, x["unit"])
+
+
 def terms(course, x, o, keep):
     w, b, out = course.how.weights, x["b"], {}
     r, y, exact = seconds(o, x)
@@ -78,11 +100,5 @@ def terms(course, x, o, keep):
                 structural = 1 - joint_filter.passage_survival(s["filtered"].posterior, s["transient"], loss.RISK_S)
             out["agreement"] = loss.reduce((risk - structural).square().mean(-1), keep, x["weight"])
     if w.moments:
-        d, phi, some = revisions(o["life"], b, course.facts)
-        rows = []
-        for u in x["unit"].unique():
-            mine = x["unit"] == u
-            if some[mine].any():
-                rows.append((d[mine][some[mine]][:, None] * phi[mine][some[mine]]).mean(0))
-        out["moments"] = torch.stack(rows).mean(0).square().sum() if len(rows) > 1 else None
+        out["moments"] = tool_moments(*revisions(o["life"], b, course.facts), x["unit"])
     return out, {k: getattr(w, k) for k in out}

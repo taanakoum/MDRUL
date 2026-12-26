@@ -5,6 +5,7 @@ without the fresh force recording, photo and chip photo. The average gain in log
 could have been added is the target; the inputs come from the same network, so inputs and target rest on the same tools."""
 import copy
 import itertools
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -116,14 +117,13 @@ def replays(role, u):
 
 
 def teacher(course, u):
-    """The same architecture and course up to P7 on the other fit tools, without utility, for fixed numbers of epochs."""
+    """The same architecture and course up to P7 on the other fit tools, without utility, for fixed numbers of epochs. Its
+    stages go through the store: 280 teachers of the 40 screening roles are 162 different ones."""
     from v21.training.stages import Course
 
     role, rest = course.role, [v for v in course.role.fit if v != u]
-    apart = Replays(role.source, rest, restrict(role.labels, rest, role.source.series), role.kind, role.seed, role.size)
-    from dataclasses import replace
-    plan = replace(course.how.pretrain)
-    t = Course(apart, (), replace(course.design, value=False, tilt="none"), course.seed, replace(course.how, pretrain=plan), TEACHER, log=lambda *_: None)
+    apart = Replays(role.source, rest, restrict(role.labels, rest, role.source.series), role.kind, role.seed, role.size, role.noise)
+    t = Course(apart, (), replace(course.design, value=False, tilt="none", prospective=False), course.seed, course.how, TEACHER, log=lambda *_: None, disk=course.disk)
     t.run(until="P7")
     return t
 

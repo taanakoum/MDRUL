@@ -28,7 +28,9 @@ FIRST_USE = dict(
     P8b=dict(design=("tilt", "tilt_bound", "edges"), how=("revision",),
              weights=("risk", "tilt", "revision", "wider", "clock", "monotone", "late", "brier", "huber", "agreement", "moments")),
     P9a=dict(design=(), how=(), weights=("classes", "state_wear", "order", "sequence", "late_factors")),
-    P9b=dict(design=(), how=(), weights=()))
+    P9b=dict(design=(), how=(), weights=()),
+    PA=dict(design=("prospective",), how=(), weights=()))
+STRUCTURE = ("how.weights", "how.stages")  # listed field by field, or already the shape of the chain
 # the stage from which a part of the network holds something learned; before it, every arm keeps its own fresh part
 PART = dict(adapters="P3", factors="P3", generator="P5a", grid="P5b", emission="P5a", classes="P6", experts="P7", free_gate="P7", tilt="P8b", prospective="PA")
 SEQUENCE = ("P3", "P4", "P5a", "P5b", "P6", "P7", "P8a", "P8b", "P9a", "P9b", "PA")
@@ -66,15 +68,17 @@ def keys(course):
     role = course.role
     chain = digest(dict(code=course.code, source=role.source.name, outcomes=outcomes(role), fit=role.fit, monitor=course.monitor, seed=course.seed, pool=(role.size, role.seed)))
     out = {}
-    for stage in SEQUENCE[:-1]:
+    for stage in SEQUENCE:
         if stage != "P3" and stage not in course.how.stages:
             continue
-        if stage == "P8a" and not course.design.value:
+        if stage == "P8a" and not course.design.value or stage == "PA" and not course.design.prospective:
             continue
         use = FIRST_USE[stage]
         row = dict(stage=stage, before=chain, design={k: getattr(course.design, k) for k in use["design"]}, how={k: getattr(course.how, k) for k in use["how"]},
                    weights={k: getattr(course.how.weights, k) for k in use["weights"]},
                    epochs=None if course.epochs is None else {k: v for k, v in course.epochs.items() if k == stage or (stage == "P3" and k in ("P1", "P2", "P3"))})
+        if stage == "P4":  # the first stage that reads the physical forecast
+            row["physical"] = role.kind, role.noise
         chain = out[stage] = digest(row)
     return out
 
@@ -166,5 +170,5 @@ def settings_covered(design, how, weights):
     out = []
     for kind, cls in (("design", design), ("how", how), ("weights", weights)):
         names = [n for s in FIRST_USE.values() for n in s[kind]]
-        out += [f"{kind}.{f.name}" for f in fields(cls) if names.count(f.name) != 1]
+        out += [f"{kind}.{f.name}" for f in fields(cls) if names.count(f.name) != 1 and f"{kind}.{f.name}" not in STRUCTURE]
     return out

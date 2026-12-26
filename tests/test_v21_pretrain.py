@@ -21,12 +21,12 @@ def equal(a, b):
     return torch.equal(a, b) if torch.is_tensor(a) else a == b  # a scaler also keeps the names of its fit tools
 
 
-def role(change=None):
+def role(change=None, **k):
     w = synthetic.workshop(5, seed=4, rate=6.0, extra=2)
     y = labels_of(w, [*FIT, *MONITOR])
     if change:
         change(y)
-    return Replays(Made(w), FIT, y, pool=2)
+    return Replays(Made(w), FIT, y, pool=2, **k)
 
 
 class Losses(unittest.TestCase):

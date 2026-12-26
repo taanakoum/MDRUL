@@ -97,7 +97,7 @@ class Network(nn.Module):
         self.experts = Experts(1 if d.experts == "single" else 4, d.correction_gate, anchored)
         self.free_gate = nn.Linear(64, 4) if d.experts == "free" else None
         self.tilt = None if d.tilt == "none" else Tilt(d.tilt, d.tilt_bound, d.edges)
-        self.prospective = Prospective() if d.prospective else None
+        self.prospective = Prospective(self.experts, self.tilt, self.free_gate, d.observation) if d.prospective else None
         self.register_buffer("aux_mean", torch.zeros(120))
         self.register_buffer("aux_sd", torch.ones(120))
         self.register_buffer("regime_mean", torch.zeros(3, dtype=torch.float64))
@@ -430,23 +430,49 @@ class Network(nn.Module):
         self.experts.start.copy_(self.provisional.start)
         self.experts_on.fill_(True)
 
-    def predict(self, x, evidence, s, base, tilted=True):
-        """Distribution of the remaining life. s: state summary whose macro mass weights the experts."""
-        own = bool(self.experts_on)
-        q = (self.experts if own else self.provisional)(self.scale(x), evidence, base)
+    def predict(self, x, evidence, s, base, tilted=True, part=None):
+        """Distribution of the remaining life. s: state summary whose macro mass weights the experts. part: the module whose
+        experts, tilt and free gate answer; the network's own unless the prospective arm asks."""
+        own, part = bool(self.experts_on), self if part is None else part
+        q = (part.experts if own else self.provisional)(self.scale(x), evidence, base)
         node = s["node"].clamp_min(1e-300).log()[..., None]
         if q["mu"].shape[-1] == 1:
             log_w = node
-        elif self.free_gate is not None:
-            log_w = node + torch.log_softmax(self.free_gate(q["hidden"]), -1).double()
+        elif part.free_gate is not None:
+            log_w = node + torch.log_softmax(part.free_gate(q["hidden"]), -1).double()
         else:
             log_w = s["macro"].clamp_min(1e-300).log()
         log_w = log_w - torch.logsumexp(log_w.flatten(-2), -1)[..., None, None]
         pooled = (s["node"].float()[..., None] * q["hidden"]).sum(-2)
-        eta = self.tilt(pooled) if self.tilt is not None and tilted and own else None
+        eta = part.tilt(pooled) if part.tilt is not None and tilted and own else None
         size = (log_w.exp() * (q["shift"].square() + q["spread"].square())).sum((-1, -2))
         return dict(life=forecast(log_w, q["mu"], q["sd"], eta, self.design.edges), eta=eta, pooled=pooled, correction=size, gate=q["gate"],
                     mu=q["mu"], sd=q["sd"], log_weight=log_w, raw_shift=q["shift"], raw_spread=q["spread"])
+
+    # ---- the endpoint may already lie behind (handbook 9.7) ------------------------------------------------------------
+    def unshifted(self, v, now):
+        """Observations without the shift that belongs to their pattern of sources."""
+        return v.double() - self.emission.offset[(now["pattern"] - 1).clamp_min(0)]
+
+    def eight(self, s, v, now, b):
+        """The filter over all eight states, the last one meaning "endpoint reached", without conditioning on survival.
+        "macro" is conditional on being before the endpoint, for the experts; "node" is not."""
+        k, start, j = s["kernels"], s["start"], s["kernels"].shape[-1]
+        full = torch.cat((k, (1 - k.sum(-1, keepdim=True)).clamp_min(0)), -1)
+        last = torch.zeros_like(full[..., :1, :])
+        last[..., -1] = 1.0
+        full = torch.cat((full, last), -2)
+        p = self.prospective
+        log_b = torch.cat((s["log_emission"], self.emission(v, now["pattern"], now["quality"], (p.mean, p.log_sd))), -1)
+        state = torch.cat((self.generator.state, torch.tensor([s["log_emission"].shape[-1]])))
+        mass = joint_filter.run(torch.cat((start, torch.zeros_like(start[..., :1])), -1), full, log_b, state, now["any"], b["valid"]).posterior
+        alive = mass[..., :j] @ self.generator.group.to(mass.dtype)
+        return dict(macro=alive / alive.sum((-1, -2), keepdim=True).clamp_min(1e-300), node=mass.sum(-1), reached=mass[..., -1].sum(-1))
+
+    def absolute(self, time, x, evidence, s, base):
+        """Distribution of the absolute endpoint: parts for `absolute_nll` and `absolute_cdf`, and the residual forecast."""
+        o = self.predict(x, evidence, s, base, part=self.prospective)
+        return dict(o, **self.prospective(o["pooled"], time))
 
     def rebase(self, o, base, tilted=True):
         """The same neural evidence around another physical forecast (handbook 6.11, third comparison)."""
