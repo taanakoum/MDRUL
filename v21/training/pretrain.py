@@ -3,6 +3,7 @@
 An epoch visits every pass once as an anchor: a tool with P passes gives up to eight widely spaced anchors in each of
 ceil(P/8) updates and an empty row in the others. The report's projection stays frozen: its only independent partner here
 would be the network's own inputs, and agreement between two wordings alone can be had by saying nothing (V21-D11)."""
+import copy
 import math
 from dataclasses import dataclass
 
@@ -29,8 +30,12 @@ class Plan:
     stages: tuple = ("P1", "P2", "P3")
     positives: str = "gaps"
     labelled: bool = True
+    contrast: bool = True     # False: no contrastive term at all (R2)
+    cross: bool = True        # pairs between tools of similar measured wear
+    intervals: bool = True    # wear changes at one location (R7 puts same-pass positives in their place)
     adversary: float = 0.05
-    adjusted: bool = True
+    covariance: bool = True   # separation penalties, also in P4 (R6)
+    adjusted: bool = True     # P3 predicts what the clock does not explain (R8)
 
 
 class Passes:
@@ -156,7 +161,8 @@ class Pretraining:
         self.width = dict(gaps=3 * float(np.median(gaps)), life=0.05 * float(np.median(role.lives)), same=1e-6, wear=10.0)[plan.positives]
         self.span, self.facts = float(np.median(spans)), {}
         self.wear_facts()
-        self.reference = None  # frozen copy of the adapters after P1
+        self.reference = None     # what the adapters said after P1, for every pass of the fit tools
+        self.after_first = None   # the adapters themselves at that moment
 
     def wear_facts(self):
         w = self.fit.data["wear"]
@@ -212,7 +218,7 @@ class Pretraining:
         """L_2; share: progress through the stage, for the ramp of the reversed gradient."""
         d, plan = self.fit.data, self.plan
         rows, extra = [index], {}
-        if plan.labelled:
+        if plan.labelled and plan.contrast:
             keep = torch.zeros(d["valid"].shape, dtype=torch.bool).scatter_reduce(1, index.clamp_min(0), index >= 0, "amax")
             extra["inc"] = self.intervals(self.fit, keep)
             extra["cross"] = self.neighbourhoods(generator)
@@ -230,14 +236,16 @@ class Pretraining:
         sf, si = e["s"][:, :, 0], e["s"][:, :, 1]
         position = x["wear"] if plan.positives == "wear" else x["time"]
         fine = both[:, :n] & position[:, :n].isfinite()
-        out = dict(align=loss.aligned(sf[:, :n], si[:, :n], fine, position[:, :n], self.width), cross=None, change=None, who=None)
+        out = dict(align=loss.aligned(sf[:, :n], si[:, :n], fine, position[:, :n], self.width) if plan.contrast else None, cross=None, change=None, who=None)
+        if plan.contrast and not plan.intervals:
+            out["change"] = loss.aligned(sf[:, :n], si[:, :n], fine, position[:, :n], 1e-6)
         if plan.labelled:
-            u, p = extra["cross"]
-            if len(u):
+            u, p = extra.get("cross", ((), ()))
+            if len(u) and plan.cross:
                 at = place[u, p]
                 out["cross"] = loss.crossed(sf[u, at], si[u, at], d["wear"][u, p], u, self.wear_scale)
-            u, j, t, rate = extra["inc"]
-            if len(u):
+            u, j, t, rate = extra.get("inc", ((), (), (), ()))
+            if len(u) and plan.intervals:
                 a, b = place[u, j], place[u, t]
                 ends = torch.stack((u * self.fit.n + j, u * self.fit.n + t), 1)
                 out["change"] = loss.increments(self.heads, (sf[u, a], si[u, a]), (sf[u, b], si[u, b]), (d["time"][u, t] - d["time"][u, j]) / 100, rate, ends, self.rate_scale)
@@ -251,12 +259,12 @@ class Pretraining:
                 out["who"], used, right = loss.identity(self.heads, e["s"][:, :n, :2][on], c, level, unit, strength)
         with torch.no_grad():
             frozen = torch.stack([self.reference[u, rows[u].clamp_min(0)] for u in range(len(rows))])
-        kept, parts = factors(e, x, self.net, frozen, torch.ones(len(rows)), torch.arange(len(rows)))
+        kept, parts = factors(e, x, self.net, frozen, torch.ones(len(rows)), torch.arange(len(rows)), plan.covariance)
         first, record = self.first(self.fit, index, generator, words=True)
         terms = [(out["align"], 1.0), (out["cross"], 0.25), (out["change"], 0.25), (first, 0.2), (kept, 0.2), (out["who"], 1.0)]
         used = [v * w for v, w in terms if v is not None]
         record.update({k: None if v is None else float(v) for k, v in {**out, **{f"fact_{k}": v for k, v in parts.items()}}.items()})
-        record["intervals"] = len(extra["inc"][0]) if plan.labelled else 0
+        record["intervals"] = len(extra["inc"][0]) if "inc" in extra else 0
         return (sum(used) if used else None), record
 
     def neighbourhoods(self, generator):
@@ -280,7 +288,7 @@ class Pretraining:
         keep = on if index is None else torch.zeros_like(on).scatter_reduce(1, index.clamp_min(0), index >= 0, "amax") & on
         got = loss.future(self.predictor(s), t, clock(x["time"], x["gap"]), on, keep)
         order = loss.ordered(self.predictor.order(s)[..., 0], x["time"], keep, 0.1 * self.span)
-        align = loss.aligned(e["s"][:, :, 0], e["s"][:, :, 1], keep & x["fresh"][..., 0] & x["fresh"][..., 1], x["time"], self.width if self.plan.positives != "wear" else 3 * self.span / table.n)
+        align = None if not self.plan.contrast else loss.aligned(e["s"][:, :, 0], e["s"][:, :, 1], keep & x["fresh"][..., 0] & x["fresh"][..., 1], x["time"], self.width if self.plan.positives != "wear" else 3 * self.span / table.n)
         floor = loss.spread_floor(s, keep)
         terms = [(None if got is None else got[0], 1.0), (order, 0.1), (align, 0.2), (floor, 0.1)]
         used = [v * w for v, w in terms if v is not None]
@@ -294,8 +302,12 @@ class Pretraining:
     def run(self, log=print):
         report = {"facts": self.facts, "before": self.probe()}
         with torch.random.fork_rng(devices=[]):
-            for stage in self.plan.stages:
-                torch.manual_seed(1000 + self.seed)
+            for stage in ("P1", "P2", "P3"):
+                if stage == "P2":  # after P1, whether or not P1 and P2 run
+                    self.after_first = copy.deepcopy(self.net.adapters.state_dict())
+                if stage not in self.plan.stages:
+                    continue
+                torch.manual_seed(1000 + 10 * self.seed + int(stage[1]))
                 report[stage] = getattr(self, stage)(log)
                 report[stage]["probe"] = self.probe()
         return report

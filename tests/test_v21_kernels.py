@@ -1,4 +1,5 @@
 """V2.1 state model against independent references (handbook 7.1 to 7.6, 15.1, 15.4)."""
+import math
 import unittest
 
 import data.source  # noqa: F401
@@ -223,6 +224,41 @@ class Filter(unittest.TestCase):
         area = torch.trapezoid(jf.passage_survival(f.final[:1], t[None], r)[0], r)
         self.assertAlmostEqual(float(area), float(jf.passage_mean(f.final[:1], t[None])[0]), delta=0.2)
         self.assertTrue((exits(t)[:, :-1].abs() < 1e-12).all())  # only the last phase can end
+
+
+class SmallProbabilities(unittest.TestCase):
+    """A late state is almost impossible after a short gap, yet a measurement may point to it. Value and gradient must stay
+    accurate relative to such tiny probabilities (found in the first synthetic P5: gradients of 1e22)."""
+
+    def test_entries_are_exact_however_small(self):
+        rate = 0.3
+        t = torch.diag_embed(torch.full((7,), -rate, dtype=torch.float64)) + torch.diag_embed(torch.full((6,), rate, dtype=torch.float64), offset=1)
+        for gap in (1e-4, 0.5, 90.0, 4000.0, 60000.0):
+            x = rate * gap / 100
+            want = torch.tensor([math.exp(-x + j * math.log(x) - math.lgamma(j + 1)) for j in range(7)], dtype=torch.float64)  # Poisson
+            torch.testing.assert_close(kernel(t, gap)[0], want, rtol=1e-11, atol=0.0)
+
+    def test_gradient_under_contradicting_evidence(self):
+        g = PhaseGenerator(3000.0)
+        state = g.state
+
+        def score(alpha):
+            old = g.alpha.data
+            g.alpha.data = alpha
+            k = kernel(g.transient(torch.zeros(3), torch.tensor([-0.4, 0.0, 0.4], dtype=torch.float64)), torch.tensor(5.0))
+            log_b = torch.tensor([[[-300.0, -200.0, -100.0, 0.0]]], dtype=torch.float64)
+            start = jf.initial(torch.full((3,), -math.log(3), dtype=torch.float64), 7, 1)
+            out = jf.run(start, k[None, None], log_b, state, torch.ones(1, 1, dtype=torch.bool), torch.ones(1, 1, dtype=torch.bool)).log_step.sum()
+            grad = torch.autograd.grad(out, g.alpha)[0]
+            g.alpha.data = old
+            return float(out), grad
+        a = g.alpha.data.clone()
+        _, grad = score(a)
+        for j in range(4):
+            e = torch.zeros(4, dtype=torch.float64)
+            e[j] = 1e-5
+            slope = (score(a + e)[0] - score(a - e)[0]) / 2e-5
+            self.assertAlmostEqual(float(grad[j]), slope, delta=1e-5 * max(1.0, abs(slope)))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
 
 Rates are per 100 cutting seconds. A state with d phases leaves each phase at d times its rate, so its mean duration
 stays 100 / rate seconds whatever d is."""
+import math
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -54,8 +56,29 @@ def exits(transient):
 
 
 def kernel(generator, gap_s):
-    """exp(generator * gap / 100); the identity for a zero gap. gap_s [...] broadcasts over the leading dimensions."""
+    """exp(generator * gap / 100) for a chain (only the diagonal and the entries right of it); the identity for a zero gap.
+    gap_s [...] broadcasts over the leading dimensions.
+
+    Uniformization: with P = I + T/q >= 0 the kernel is a Poisson mixture of powers of P, then squared for long gaps. Only
+    non-negative numbers are ever added, so an entry of 1e-30 is as accurate as one of 0.5, and so are its derivatives. The
+    general matrix exponential has absolute accuracy; its derivative broke down when evidence favoured an unlikely state."""
     gap = torch.as_tensor(gap_s, dtype=torch.float64, device=generator.device)
     if (gap < 0).any():
         raise ValueError("cutting time cannot run backwards")
-    return torch.linalg.matrix_exp(generator * (gap / UNIT)[..., None, None])
+    t, lead = gap / UNIT, torch.broadcast_shapes(gap.shape, generator.shape[:-2])
+    stay, move = generator.diagonal(dim1=-2, dim2=-1), generator.diagonal(offset=1, dim1=-2, dim2=-1)
+    n = generator.shape[-1]
+    q = (-stay.detach()).amax(-1).clamp_min(1e-300)  # any q at least this large gives the same kernel
+    x = q * t
+    halvings = max(0, math.ceil(math.log2(max(float(x.max()), 1e-300)))) if x.numel() else 0
+    x = (x / 2**halvings).expand(lead)[..., None, None]
+    keep = (1 + stay / q[..., None]).expand(*lead, n)[..., None, :]
+    step = F.pad(move / q[..., None], (1, 0)).expand(*lead, n)[..., None, :]  # into column j from column j - 1
+    one = torch.eye(n, dtype=torch.float64, device=generator.device).expand(*lead, n, n)
+    out = one
+    for i in range(n + 16, 0, -1):  # Horner; the shortest path to the far corner takes n - 1 steps
+        out = one + x / i * (out * keep + F.pad(out[..., :-1], (1, 0)) * step)
+    out = torch.exp(-x) * out
+    for _ in range(halvings):
+        out = out @ out
+    return out

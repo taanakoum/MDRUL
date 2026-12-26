@@ -375,11 +375,60 @@ class Network(nn.Module):
 
     @torch.no_grad()
     def fit_scale(self, by_tool, floor=0.05):
-        """by_tool: packed rows [N, 120] of each fit tool. Only quantities in physical units are scaled."""
+        """by_tool: packed rows [N, 120] of each fit tool. Only quantities in physical units are scaled. Trunks already
+        trained on the previous scale are rewritten so that they compute the same function as before."""
         mean = torch.stack([x.mean(0) for x in by_tool]).mean(0)
         sd = torch.stack([(x - mean).square().mean(0) for x in by_tool]).mean(0).sqrt().clamp_min(floor)
-        self.aux_mean.zero_(), self.aux_sd.fill_(1.0)
+        old_mean, old_sd = self.aux_mean.clone(), self.aux_sd.clone()
         self.aux_mean[SCALED], self.aux_sd[SCALED] = mean[SCALED], sd[SCALED]
+        for experts in (self.provisional, self.experts):
+            first = experts.trunk.net[0]
+            first.bias += first.weight @ ((self.aux_mean - old_mean) / old_sd)
+            first.weight *= self.aux_sd / old_sd
+
+    @torch.no_grad()
+    def fit_observation(self, by_tool):
+        """After P4 (handbook 6.3): centre and scale the 16 numbers on fresh events of the fit tools, equal weight per
+        tool. Everything that already reads them is rewritten to give the same answers. by_tool: rows [N, 16] each."""
+        if bool(self.filtering):
+            raise RuntimeError("the state model already relies on this scale")
+        n, old = self.bottleneck, (self.bottleneck.center.clone(), self.bottleneck.scale.clone())
+        raw = [v * old[1] + old[0] for v in by_tool]
+        n.fit(raw)
+        times, plus = n.scale / old[1], (n.center - old[0]) / old[1]  # old value = new value * times + plus
+        if isinstance(self.bridge, nn.Linear):
+            self.bridge.bias += self.bridge.weight @ plus
+            self.bridge.weight *= times
+            return
+        for experts in (self.provisional, self.experts):
+            w, b = experts.trunk.net[0].weight, slice(0, 16)
+            w[:, 110] += w[:, b] @ plus  # present exactly when the observation is (column "emission valid")
+            w[:, b] *= times
+            w[:, 90:106] *= times        # a difference has no offset
+        cell = self.progression.cell    # reads the observation only on events that have one
+        cell.bias_ih += cell.weight_ih[:, 32:48] @ plus
+        cell.weight_ih[:, 32:48] *= times
+        first = self.state_wear.trunk[0]  # approximate on events without a measurement, whose entry is zero either way
+        first.bias += first.weight[:, 32:48] @ plus
+        first.weight[:, 32:48] *= times
+
+    @torch.no_grad()
+    def start_filter(self):
+        """After P5: forecasts use the fitted state model. Gate columns that now receive its prior start at zero (10.4)."""
+        self.filtering.fill_(True)
+        for weight, columns in self.gates.state_columns():
+            weight[:, columns] = 0.0
+
+    @torch.no_grad()
+    def start_experts(self):
+        """Start of P7: the state experts take over the provisional trunk and gate; their own corrections start at zero."""
+        self.experts.trunk.load_state_dict(self.provisional.trunk.state_dict())
+        if self.experts.gate is not None:
+            self.experts.gate.load_state_dict(self.provisional.gate.state_dict())
+        for head in self.experts.heads:
+            nn.init.zeros_(head.weight), nn.init.zeros_(head.bias)
+        self.experts.start.copy_(self.provisional.start)
+        self.experts_on.fill_(True)
 
     def predict(self, x, evidence, s, base, tilted=True):
         """Distribution of the remaining life. s: state summary whose macro mass weights the experts."""
@@ -407,18 +456,19 @@ class Network(nn.Module):
         return dict(self.predict(x, o["evidence"], o["state"], base, tilted), x=x, evidence=o["evidence"], state=o["state"])
 
     # ---- the whole pass ------------------------------------------------------------------------------------------
-    def forward(self, b, base, value=None, encoded=None, tilted=True, keep_weights=False, detach_state=False):
+    def forward(self, b, base, value=None, encoded=None, tilted=True, keep_weights=False, detach_state=False, state=None, read=None):
         """b from streams.collate, base from training.crossfit. Every output at event i depends on events up to i only.
 
-        detach_state: the filter reads the observation without sending gradients back into it."""
+        detach_state: the filter reads the observation without sending gradients back into it. encoded, state, read: outputs
+        of parts that are frozen in the current stage, computed earlier on the same batch."""
         e = self.encode(b) if encoded is None else encoded
         now = self.direct(b)
         v = self.observe(e, now)
         idx = self.index(b)
         blind = not bool(self.filtering)
-        s = self.blind(b["valid"].shape) if blind else self.state(v.detach() if detach_state else v, now, b)
+        s = state if state is not None else self.blind(b["valid"].shape) if blind else self.state(v.detach() if detach_state else v, now, b)
         prior = s["gamma"] if blind else self.summary(s["filtered"].prior)["gamma"]
-        r = self.read(e, b["time"], idx, prior, value, keep_weights=keep_weights, on=b["valid"])
+        r = self.read(e, b["time"], idx, prior, value, keep_weights=keep_weights, on=b["valid"]) if read is None else read
         p = self.progress(v, r, s["node"], now["any"], b) if self.design.progression else None
         bypass = self.bypass(b, self.adapters.scales["physical"]) * self.design.bypass
         x, evidence = self.pack(b["time"], b["gap"], v, now, self.change(v, v, now, b, b["same_pattern"]), r, s, p, bypass, base, b["pair_seen"])

@@ -3,6 +3,7 @@
 Two sources with one interface: the released recordings, and the synthetic workshop used by tests. Each tool has its
 undamaged replay and a fixed pool of altered ones drawn in advance, so parts of the network that are frozen in a stage are
 computed once per item. Outcomes are attached only for tools named in `labels`."""
+import hashlib
 from dataclasses import dataclass, field, replace
 
 import data.source  # noqa: F401
@@ -28,6 +29,7 @@ class Released:
         from v21.data import clauses
 
         self.report, self.train, self.texts = report, sorted(train), clauses.store()
+        self.name = f"nonastreda-wear110/{report}" + ("/" + "-".join(self.train) if report == "shuffled" else "")
         self.tools = sorted(real.released())
         self.series = {u: series(u, real.released()[u]) for u in self.tools}
 
@@ -62,6 +64,7 @@ class Made:
 
     def __init__(self, workshop):
         self.w, self.tools, self.series, self.texts = workshop, sorted(workshop.events), workshop.series, workshop.texts
+        self.name = "made/" + hashlib.sha256(b"".join(np.ascontiguousarray(np.nan_to_num(self.series[u].absolute)).tobytes() for u in self.tools)).hexdigest()[:16]
 
     def passes(self, u):
         return len(self.series[u].ids)
@@ -158,7 +161,7 @@ class Replays:
         self.lives = [exact if kind == EXACT else lower for kind, exact, lower, _ in lives]
         self.life = life
         self.assets = fit_assets(source.series, self.fit, float(100 * np.exp(life.mu + life.sigma**2 / 2)))
-        self.anchors = crossfit.Anchors(source.series, labels, self.fit, anchor)
+        self.kind, self.anchors = anchor, crossfit.Anchors(source.series, labels, self.fit, anchor)
         self.items = {}
 
     def item(self, u, spec=Spec(), whole=False):

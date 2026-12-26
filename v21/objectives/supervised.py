@@ -245,12 +245,12 @@ def settings(e, b, net, weight):
     return reduce(each, keep.any(-1), weight)
 
 
-def factors(e, b, net, reference, weight, unit):
-    """L_fact of handbook 5.4."""
+def factors(e, b, net, reference, weight, unit, covariance=True):
+    """L_fact of handbook 5.4. covariance=False: without the two separation penalties (R6)."""
     recon = rebuilt(e, b, net, reference, weight)
     if net.design.factors == "single":  # one map without separation (R4)
         return recon, dict(recon=recon, private=None, context=None, settings=None)
-    sp, sc = separation(e, b, unit)
+    sp, sc = separation(e, b, unit) if covariance else (None, None)
     told = settings(e, b, net, weight) if net.design.factors != "no_context" else None
     parts = [x * w for x, w in ((recon, 1.0), (told, 0.25), (sp, 0.05), (sc, 0.02)) if x is not None]
     return (sum(parts) if parts else None), dict(recon=recon, private=sp, context=sc, settings=told)

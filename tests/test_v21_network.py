@@ -245,5 +245,61 @@ class Branches(Setup):
         self.assertTrue((moved[q] < same[q]).all())
 
 
+class Handover(Setup):
+    """Scales are refitted between stages; what was learned before must not change by it (handbook 6.3, 10.4)."""
+
+    def before_p5(self, design=Design()):
+        net = network(design)
+        net.filtering.fill_(False), net.experts_on.fill_(False)
+        return net
+
+    def numbers(self, net):
+        x, o = self.run_on([streams.cut(s, 40) for s in self.s.values()], net)
+        on = x["valid"]
+        return dict(mean=o["life"].mean()[on], sd=o["sd"][on], wear=o["wear"]["wear"][on], rate=o["wear"]["mean_rate"][on],
+                    measured=o["state_wear"][on & o["now"]["any"]]), o
+
+    def test_new_observation_scale_keeps_every_forecast(self):
+        for design in (Design(), Design(observation=32)):
+            net = self.before_p5(design)
+            old, o = self.numbers(net)
+            rows = [o["v"][k][o["now"]["any"][k]] for k in range(3)]
+            net.fit_observation(rows)
+            new, o2 = self.numbers(net)
+            scaled = torch.cat([o2["v"][k][o2["now"]["any"][k]] for k in range(3)])
+            self.assertLess(float(scaled.mean(0).abs().max()), 0.7)
+            self.assertGreater(float((net.bottleneck.scale - 1).abs().max()), 0.1)
+            for k in old:
+                self.same(old[k], new[k], 2e-3 if k == "mean" else 2e-4)
+        net.filtering.fill_(True)
+        with self.assertRaises(RuntimeError):
+            net.fit_observation(rows)
+
+    def test_new_feature_scale_keeps_every_forecast(self):
+        net = self.before_p5()
+        old, o = self.numbers(net)
+        net.fit_scale([o["x"][k][self.x["valid"][k]].flatten(0, -2) for k in range(3)])
+        self.assertGreater(float((net.aux_sd - 1).abs().max()), 0.1)
+        new, _ = self.numbers(net)
+        for k in old:
+            self.same(old[k], new[k], 2e-3 if k == "mean" else 2e-4)
+
+    def test_experts_start_where_the_provisional_head_learned(self):
+        net = self.before_p5()
+        net.start_filter()
+        for weight, columns in net.gates.state_columns():
+            self.assertEqual(float(weight[:, columns].abs().max()), 0.0)
+        net.start_experts()
+        x, o = self.run_on([streams.cut(s, 40) for s in self.s.values()], net, tilted=False)
+        b = base_of(x)
+        self.same(o["mu"], (b["log_a"] - np.log(100) + b["m"])[..., None, None].expand_as(o["mu"]), 1e-9)
+        self.same(net.experts.trunk.net[0].weight, net.provisional.trunk.net[0].weight, 0)
+
+    def test_frozen_parts_can_be_reused(self):
+        x, o = self.run_on([streams.cut(s, 40) for s in self.s.values()], value=self.value)
+        _, again = self.run_on([streams.cut(s, 40) for s in self.s.values()], value=self.value, encoded=o["encoded"], state=o["state"], read=o["read"])
+        self.assertTrue(torch.equal(o["life"].mean(), again["life"].mean()))
+
+
 if __name__ == "__main__":
     unittest.main()
