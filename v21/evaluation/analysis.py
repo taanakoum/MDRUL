@@ -52,6 +52,7 @@ def measures(folds, y, wear, classes=None):
             if v is not None:
                 pool.setdefault(u, {}).setdefault(k, []).append(v)
     for rows in folds.values():
+        rows = [scores.prepared(r) for r in rows]
         gains = scores.held_out_gains(rows, y)
         for k, r in enumerate(rows):
             for u in {u for u, _ in r}:

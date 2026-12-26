@@ -206,6 +206,26 @@ class Contrasts(unittest.TestCase):
         self.assertAlmostEqual(factorial.sign_flip(np.ones(10)), 2 / 1024)
 
 
+class Batches(unittest.TestCase):
+    def test_all_views_at_once_give_the_same_scores(self):
+        rng, rows = np.random.default_rng(3), {}
+        for k in range(3):
+            rows[f"T{k}", "natural"] = record(k, 9 + k)
+            rows[f"T{k}", "other"] = record(k + 10, 9 + k, tilt=False)
+            r = record(k + 20, 9 + k)
+            rows[f"T{k}", "moved"] = dict(r, edges=np.array([80.0, 240, 480]))
+            rows[f"T{k}", "age"] = dict(events=r["events"], tau_s=r["tau_s"], age_mu=rng.normal(3.3, 0.1, 9 + k), age_sd=np.full(9 + k, 0.3))
+            rows[f"T{k}", "hazard"] = dict(events=r["events"], tau_s=r["tau_s"], log_hazard=rng.normal(-7, 0.5, (9 + k, 4)), edges=np.array([100.0, 300, 600]))
+        got = scores.prepared(rows)
+        self.assertEqual(list(got), list(rows))
+        for key, r in rows.items():
+            y = dict(zip(r["events"], rng.uniform(20, 2000, len(r["events"]))))
+            one, all_ = scores.tool(r, y), scores.tool(got[key], y)
+            self.assertNotIn("quantiles_s", r)
+            for k in one:
+                self.assertAlmostEqual(one[k], all_[k], delta=1e-8 * max(1, abs(one[k])), msg=f"{key} {k}")
+
+
 class Measures(unittest.TestCase):
     """The table of V21-F1 from stored forecasts."""
 

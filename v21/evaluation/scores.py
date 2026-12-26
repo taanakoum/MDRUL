@@ -13,11 +13,39 @@ def interval_score(lo, hi, y, alpha=ALPHA):
     return (hi - lo) + 2 / alpha * np.maximum(lo - y, 0) + 2 / alpha * np.maximum(y - hi, 0)
 
 
+QUANTILES = (0.05, 0.2, 0.5, 0.95)
+
+
+def summed_up(r):
+    """(mean [N], quantiles [N, 4]) of every forecast of one record: those that `prepared` left there, or computed now."""
+    if "quantiles_s" in r:
+        return r["mean_s"], r["quantiles_s"]
+    life = lifetime(r)
+    return life.mean().numpy(), life.quantile(list(QUANTILES)).numpy()
+
+
+def prepared(rows):
+    """The same records with means and quantiles, computed for all views at once: the search for a quantile costs the same
+    number of steps for one forecast as for thousands."""
+    alike, out = {}, dict(rows)
+    for key, r in rows.items():
+        parts = tuple(k for k in ("log_weight", "mu", "sd", "eta", "log_hazard", "age_mu", "age_sd", "tau_s") if k in r)
+        alike.setdefault((parts, *(r[k].shape[1:] for k in parts), tuple(np.ravel(r.get("edges", ())))), []).append(key)
+    for (parts, *_), names in alike.items():
+        joined = {k: np.concatenate([rows[n][k] for n in names]) for k in parts}
+        if "edges" in rows[names[0]]:
+            joined["edges"] = rows[names[0]]["edges"]
+        mean, q = summed_up(joined)
+        cuts = np.cumsum([len(rows[n]["tau_s"]) for n in names])[:-1]
+        for n, a, b in zip(names, np.split(mean, cuts), np.split(q, cuts)):
+            out[n] = dict(rows[n], mean_s=a, quantiles_s=b)
+    return out
+
+
 def points(r):
     """Mean, median and the 20% action quantile of every forecast of one record."""
-    life = lifetime(r)
-    median, action = life.quantile([0.5, 0.2]).unbind(-1)
-    return dict(mean=life.mean().numpy(), median=median.numpy(), action=action.numpy())
+    mean, q = summed_up(r)
+    return dict(mean=mean, median=q[:, 2], action=q[:, 1])
 
 
 def tool(r, y, point=None):
@@ -27,11 +55,11 @@ def tool(r, y, point=None):
     if not keep.any():
         return None
     t = np.array([y[e] for e in r["events"][keep]], float)
-    life, p, near = lifetime(r)[torch.from_numpy(keep)], points(r), t <= NEAR_S
-    m = (p["mean"] if point is None else np.asarray(point, float))[keep]
+    life, (mean, quantiles), near = lifetime(r)[torch.from_numpy(keep)], summed_up(r), t <= NEAR_S
+    m = (mean if point is None else np.asarray(point, float))[keep]
     e, over = m - t, np.maximum(m - t, 0)
     target = torch.from_numpy(t)
-    (lo, hi), mid = life.quantile([0.05, 0.95]).numpy().T, p["median"][keep]
+    lo, _, mid, hi = quantiles[keep].T
     out = dict(n=len(t), life_s=float(np.mean(r["tau_s"][keep] + t)), mae_s=float(abs(e).mean()), mse_s2=float((e**2).mean()), bias_s=float(e.mean()),
                median_mae_s=float(abs(mid - t).mean()), nll=float(-life.log_pdf(target).mean()), crps_s=float(life.crps(target).mean()),
                coverage90=float(((t >= lo) & (t <= hi)).mean()), width90_s=float((hi - lo).mean()), interval_score_s=float(interval_score(lo, hi, t).mean()),
@@ -43,7 +71,7 @@ def tool(r, y, point=None):
     if near.any():
         out.update(near_n=int(near.sum()), near_mae_s=float(abs(e[near]).mean()), near_over_s=float(over[near].mean()), near_over_p90_s=float(np.quantile(over[near], 0.9)),
                    near_bias_s=float(e[near].mean()), near_median_over_s=float(np.maximum(mid - t, 0)[near].mean()))
-    j = stability.jitter(dict(tau_s=r["tau_s"]), p["mean"] if point is None else point)
+    j = stability.jitter(dict(tau_s=r["tau_s"]), mean if point is None else point)
     if j:
         out.update(end_shift_p50_s=j["median_s"], end_shift_p90_s=j["p90_s"], upward_share=j["rising"])
     return out

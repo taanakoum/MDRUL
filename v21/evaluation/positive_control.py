@@ -7,6 +7,7 @@ either. The wrong source shows the signature of a wear level drawn at random, so
   python -m v21.evaluation.positive_control --tools 12"""
 import argparse
 import json
+import math
 import time
 from dataclasses import replace
 
@@ -18,7 +19,8 @@ from data.cohort import Labels
 from objectives.survival import EXACT
 from v21.data import synthetic
 from v21.evaluation import interventions as iv
-from v21.evaluation import studies
+from v21.evaluation import records, studies
+from v21.models.lifetime import Lifetime
 from v21.models.network import Design
 from v21.training import pretrain, runs, stages, targets
 from v21.training.replays import Made, Replays
@@ -72,6 +74,23 @@ def labels(w, tools):
                   {e: x for u in tools for e, x in w.wear[u].items()}, {e: float(x >= targets.SHARP_UM) for u in tools for e, x in w.wear[u].items()})
 
 
+def told(b, stream, wrong):
+    """Weights for a gate that knows which captures are right: they share the budget; nothing changes where none is."""
+    latest = b["latest"][0]
+    right = torch.zeros(latest.shape, dtype=torch.bool)
+    for j, row in enumerate(latest.tolist()):
+        for m, at in enumerate(row[:2]):
+            right[j, m] = at >= 0 and wrong[str(stream["events"][at]).split("/")[0]] != "FI"[m]
+    share = right.float() / right.sum(-1, keepdim=True).clamp_min(1)
+    return lambda w, available: torch.where(right.any(-1, keepdim=True)[None], share[None].to(w.dtype), w)
+
+
+def start(x, stream):
+    """The physical forecast before any correction."""
+    mu = (x["base"]["log_a"] - math.log(100) + x["base"]["m"])[..., None]
+    return records.record(stream, Lifetime(torch.zeros_like(mu), mu, x["base"]["s"][..., None].expand_as(mu)))
+
+
 def experiment(tools=12, seed=0, flagged=True, draws=20, epochs=None, log=print):
     """Trains on all but three tools (one stops the training, two are judged) and intervenes on the judged ones."""
     w, wrong = world(tools, seed, flagged)
@@ -85,6 +104,9 @@ def experiment(tools=12, seed=0, flagged=True, draws=20, epochs=None, log=print)
     for u in judged:
         item = role.item(u, whole=True)
         got = iv.usefulness(c, item, draws)
+        x = c.batch([item])
+        got["told which is right"] = [records.record(item.stream, iv.run(c, item, weights=told(x["b"], item.stream, wrong[u]))[1]["life"])]
+        got["start of the forecast"] = [start(x, item.stream)]
         y = {str(e): w.life[u] - t for e, t in zip(w.series[u].ids, w.series[u].tau) if t < w.life[u]}
         rows = {(u, f"{n}#{i}"): r for n, v in got.items() for i, r in enumerate(v)}
         own = studies.losses(got["own"][0], y)
@@ -110,7 +132,7 @@ def main():
     a = p.parse_args()
     torch.set_num_threads(1)
     runs.lowest_priority()
-    folder = runs.home() / "N1-control"
+    folder = runs.home() / "N1-control" / f"tools{a.tools}"
     folder.mkdir(parents=True, exist_ok=True)
     for seed in a.seeds:
         for flagged in (True, False):
