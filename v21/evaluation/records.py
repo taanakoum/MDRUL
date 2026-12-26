@@ -57,7 +57,30 @@ def record(stream, life, **more):
     return out
 
 
-class Remaining:
+class Integrated:
+    """Mean and CRPS by quadrature, for distributions that offer sf and quantile."""
+
+    def _integral(self, f, points=400):
+        """Integral over r of f(survival), with the substitution of a quantile grid and a closed far end."""
+        top = self.quantile([1 - 1e-9])[..., 0]
+        x, w = np.polynomial.legendre.leggauss(points)
+        x, w = torch.from_numpy((x + 1) / 2), torch.from_numpy(w / 2)
+        r = top[..., None] * x**3  # dense where the survival curve starts
+        return (f(self.sf(r), r) * w * 3 * x**2).sum(-1) * top
+
+    def mean(self):
+        return self._integral(lambda s, r: s)
+
+    def crps(self, y):
+        """Split at the outcome, so each piece is smooth."""
+        x, w = np.polynomial.legendre.leggauss(400)
+        x, w = torch.from_numpy((x + 1) / 2), torch.from_numpy(w / 2)
+        low, span = y[..., None] * x, self.quantile([1 - 1e-9])[..., 0].maximum(y) - y
+        high = y[..., None] + span[..., None] * x**3
+        return ((1 - self.sf(low)).square() * w).sum(-1) * y + (self.sf(high).square() * w * 3 * x**2).sum(-1) * span
+
+
+class Remaining(Integrated):
     """What a lognormal whole life says at age t, given that the tool is still alive: S(t + r) / S(t)."""
 
     def __init__(self, mu, sd, tau_s):
@@ -86,25 +109,6 @@ class Remaining:
         left = torch.special.log_ndtr(-self._z(self.t))[..., None] + torch.log1p(-torch.as_tensor(q, dtype=torch.float64))
         z = -torch.from_numpy(np.asarray(ndtri_exp(left.numpy())))
         return (100 * torch.exp(self.mu[..., None] + self.sd[..., None] * z) - self.t[..., None]).clamp_min(0)
-
-    def _integral(self, f, points=400):
-        """Integral over r of f(survival), with the substitution of a quantile grid and a closed far end."""
-        top = self.quantile([1 - 1e-9])[..., 0]
-        x, w = np.polynomial.legendre.leggauss(points)
-        x, w = torch.from_numpy((x + 1) / 2), torch.from_numpy(w / 2)
-        r = top[..., None] * x**3  # dense where the survival curve starts
-        return (f(self.sf(r), r) * w * 3 * x**2).sum(-1) * top
-
-    def mean(self):
-        return self._integral(lambda s, r: s)
-
-    def crps(self, y):
-        """Split at the outcome, so each piece is smooth."""
-        x, w = np.polynomial.legendre.leggauss(400)
-        x, w = torch.from_numpy((x + 1) / 2), torch.from_numpy(w / 2)
-        low, span = y[..., None] * x, self.quantile([1 - 1e-9])[..., 0].maximum(y) - y
-        high = y[..., None] + span[..., None] * x**3
-        return ((1 - self.sf(low)).square() * w).sum(-1) * y + (self.sf(high).square() * w * 3 * x**2).sum(-1) * span
 
 
 def lifetime(r):
