@@ -26,7 +26,8 @@ from v3.training.plan import SEQUENCE, TEACHER
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITES = ("monitor", "small", "severity")
-# seconds of one stage as measured on one kind of device; only the order of work and the estimates read them. `bench` writes better ones.
+# seconds of one stage of a student that stops at half its ceiling, where all processes of a computer work. Only the order of work and the
+# estimates read them. configs/placement.yaml holds the measured ones (scripts/v3_bench.py).
 SECONDS = {k: 60.0 for k in SEQUENCE}
 
 
@@ -189,7 +190,20 @@ def cost(t, seconds=SECONDS):
         return full
     from v3.training.plan import CEILING
     names = ("P1", "P2", "P3") if stage == "P3" else (stage,)
-    return full * sum(TEACHER[n] for n in names) / sum(CEILING[n] for n in names)
+    return full * sum(TEACHER[n] for n in names) / (0.5 * sum(CEILING[n] for n in names))
+
+
+def estimate(tasks, seconds=SECONDS, workers=None):
+    """What a plan costs: {place: dict(tasks, hours of one process, hours of the computers or cards that hold them)}, and the hours that remain with
+    any number of computers, because one stage waits for another."""
+    out = {}
+    for t in tasks.values():
+        row = out.setdefault(t["place"], dict(tasks=0, process_hours=0.0))
+        row["tasks"] += 1
+        row["process_hours"] += cost(t, seconds) / 3600
+    for place, row in out.items():
+        row["device_hours"] = row["process_hours"] / (workers or {}).get(place, 1)
+    return out, max(urgency(tasks, seconds).values(), default=0.0) / 3600
 
 
 def write(path, tasks, **facts_):
@@ -267,7 +281,7 @@ class Worker:
         for k, t in tasks.items():
             if t["stage"] == "forecasts" and (folder(t["run"], self.root) / "done.json").exists():
                 self.board.have.add(k)
-        self.first, self.now, self.course, self.spent = urgency(tasks, seconds), None, None, {}
+        self.first, self.now, self.course, self.spent, self.full = urgency(tasks, seconds), None, None, {}, 0
 
     def ready(self):
         """Tasks that can start here, the most urgent first; also how many unfinished ones there are at all."""
@@ -374,8 +388,15 @@ class Worker:
             return "busy"
         except loop.Halt:
             return "halted"
-        except Exception:  # noqa: BLE001  the record of the failure is the point
-            self.now = None
+        except Exception as e:  # noqa: BLE001  the record of the failure is the point
+            self.now = self.course = None
+            if out_of_memory(e) and self.full < 5:                    # the neighbours on this card were too large just now; the stage is not to blame
+                self.full += 1
+                self.log(f"{t['stage']}: the card is full ({self.full}); the stage starts again later")
+                e.__traceback__ = None
+                free_card()
+                time.sleep(min(self.look_s, 5.0) * (1 + os.getpid() % 7))
+                return "busy"
             path = self.root / "failed" / self.board.code[:12] / f"{keys.digest(k)}.txt"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(dict(task=k, **t), sort_keys=True) + "\n" + f"{socket.gethostname()} {device.name()} job {os.environ.get('SLURM_JOB_ID')}\n" + traceback.format_exc(), encoding="utf8")
@@ -383,8 +404,23 @@ class Worker:
             self.log(f"{t['stage']} of {t['run']} without {t['left']} failed: {traceback.format_exc().splitlines()[-1]}")
             return "failed"
         self.board.say(k)
+        self.full = 0
         self.spent[t["stage"]] = self.spent.get(t["stage"], 0.0) + time.monotonic() - begun
         return "done"
+
+
+def out_of_memory(e):
+    import torch
+    return isinstance(e, torch.cuda.OutOfMemoryError)
+
+
+def free_card():
+    import gc
+
+    import torch
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def stale(path):
@@ -423,7 +459,7 @@ def finish(course, tools, run, root, log=print, specs=None):
     out.mkdir(parents=True, exist_ok=True)
     settings, how, options = arms.configure(run["arm"])
     header = dict(run, model="v3", config=arms.config_sha(run["arm"]), code=keys.code(), commit=commit(), fit=course.role.fit, held=course.held, monitor=course.monitor, validation=tools,
-                  keys=course.keys, settings=repr(settings), how=repr(how), options=options, epochs=course.epochs, device=device.name(), torch=torch.__version__)
+                  keys=course.keys, places={k: course.places.get(k, device.tag()) for k in course.keys}, settings=repr(settings), how=repr(how), options=options, epochs=course.epochs, device=device.name(), torch=torch.__version__)
     path = out / "forecasts.npz"
     if path.exists():                                                 # the job ended between the two files
         path.unlink()
@@ -471,6 +507,23 @@ def sweep(tasks, root, keep=False):
         size += disk.path(k).stat().st_size
         disk.path(k).unlink()
     return len(gone), size
+
+
+def again(root, code=None):
+    """Failed stages may be tried again: their records move to a folder of their own and are kept. Returns how many. Not while anybody works."""
+    if any(not stale(p) for p in (Path(root) / "stages").glob("*/*.lock")):
+        raise RuntimeError("workers are running (or stopped less than 15 minutes ago without a word); wait until they have ended")
+    place = Path(root) / "failed" / (code or keys.code())[:12]
+    rows = sorted(place.glob("*.txt"))
+    if rows:
+        kept = place / f"tried-{time.strftime('%Y%m%d-%H%M%S')}"
+        kept.mkdir(parents=True)
+        for p in rows:
+            p.rename(kept / p.name)
+        for p in (Path(root) / "diaries" / (code or keys.code())[:12]).glob("*.txt"):     # a worker that reads them later would believe the failure again
+            text = p.read_text(encoding="utf8")
+            p.write_text("".join(line + "\n" for line in text.splitlines() if not line.startswith("-")), encoding="utf8", newline="\n")
+    return len(rows)
 
 
 def halt_on_signal():

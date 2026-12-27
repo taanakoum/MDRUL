@@ -32,11 +32,26 @@ def batch(cpu, card):
     return cpu if STATE["kind"] == "cpu" else card
 
 
+def as_class(make):
+    """`torch.Generator` that makes its streams with `make`. It stays a class: parts of torch that are imported later write
+    `torch.Generator | None` or ask whether something is one."""
+    old = ORIGINAL["generator"]
+
+    class Kind(type(old)):
+        def __instancecheck__(cls, x):
+            return isinstance(x, old)
+
+    class Generator(old, metaclass=Kind):
+        def __new__(cls, device=None):
+            return make(device)
+    return Generator
+
+
 def install(place, generator, fork):
     """Puts the three meeting points of numpy, random streams and tensors on the chosen device. Tests call it with their own functions."""
     torch.from_numpy = lambda x: place(ORIGINAL["from_numpy"](x))
     torch.Tensor.numpy = lambda self, *a, **k: ORIGINAL["numpy"](self.detach().cpu() if self.is_cuda else self, *a, **k)
-    torch.Generator = generator
+    torch.Generator = as_class(generator)
     torch.random.fork_rng = fork
 
 

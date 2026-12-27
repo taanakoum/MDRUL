@@ -207,6 +207,11 @@ class Lease:
 class Disk(store.Store):
     """Results in a folder, readable on every device, and a side file beside each stage that is still running."""
 
+    def __init__(self, root, *more, **named):
+        if (ROOT / "vendor").resolve() in (Path(root).resolve(), *Path(root).resolve().parents):
+            raise ValueError(f"{root}: nothing may be written inside the read-only submodule")
+        super().__init__(root, *more, **named)
+
     def load(self, key):
         return device.here(super().load(key))
 

@@ -119,6 +119,17 @@ class Graph(unittest.TestCase):
                 tasks.read(Path(d) / "plan.json.gz")
 
 
+class Places(unittest.TestCase):
+    def test_nothing_is_ever_stored_in_the_submodule(self):
+        """On 2026-12-27 a script of ours built its folder from `sys.path[0]`, which is the submodule once `data.source` is imported."""
+        from data.release import SUB
+        for bad in (SUB, SUB / "store", str(SUB / "a" / ".." / "b")):
+            with self.assertRaises(ValueError):
+                keys.Disk(bad)
+        with tempfile.TemporaryDirectory() as d:
+            keys.Disk(d)
+
+
 class Pretend(tasks.Worker):
     """Does no work but writes a stage file as the real one does."""
     broken, order_of = (), None

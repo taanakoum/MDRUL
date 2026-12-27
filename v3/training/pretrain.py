@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from v3 import device
 from v3.adapters.stochastic import StochasticFactors, divergence
 from v3.objectives.predictive import HORIZONS, JointFuture, LeaveOneOut
 from v3.training import loop
@@ -89,7 +90,7 @@ class Pretraining(reference.Pretraining):
                     saver.save(done)
         if done["stages"]:
             self.restore(done)
-        self.after_first = done["first"]
+        self.after_first = device.here(done["first"])     # read from the side file after an interruption
         return done["report"]
 
     def restore(self, done):
