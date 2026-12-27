@@ -121,6 +121,8 @@ python -B -m experiments.registry status             # light enough for the logi
 |---|---|---:|
 | `bash slurm/v3_submit.sh audit` | Reads every stored result: no teacher holds the tool it judges, no run holds a tool it is scored on | 4 core-hours |
 | `bash slurm/v3_submit.sh score --wave 1` | Tables of scores of the finished arms, written, not shown. The look is entered in the ledger | 32 core-hours |
+| `bash slurm/v3_submit.sh deploy full`, then `deploy-card v100 full` | Packet-by-packet agreement with the ordinary pass, time and memory per packet, and `trace.md`: one unseen tool through every part of the model, also with repeated, missing, late, mislabelled and damaged evidence | 4 core-hours, 1 GPU-hour |
+| `bash slurm/v3_submit.sh adapt 10 full` | What 5, 10 and 20 wear readings of a new tool are worth, for every level of adaptation | 160 core-hours |
 | `bash slurm/v3_submit.sh study 10 full strict` | Worth of a photo, inspection policies, forecasts under random draws | 160 core-hours |
 | `bash slurm/v3_submit.sh collect` | One archive of everything new, with checksums | 1 core-hour |
 

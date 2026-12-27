@@ -10,6 +10,9 @@
 #   train-cores E H ARGS          the stages that belong on processors: E x 8 cores for at most H hours each
 #   score ARGS                    tables of scores of every finished arm, not shown                           (8 cores, at most 4 h)
 #   study F ARMS                  worth of a photo and the policies for F folds (0-9) of these arms           (F x 4 cores, at most 4 h)
+#   deploy ARM                    packet by packet: agreement, time and memory, and the trace of one tool     (4 cores, at most 1 h)
+#   deploy-card v100|a100 ARM     the same times on a card that does nothing else                            (1 card, at most 1 h)
+#   adapt F ARMS                  few labels of a new tool, every level, for F folds (0-9) of these arms      (F x 4 cores, at most 4 h)
 #   sweep ARGS                    removes teachers that no run of these ARGS waits for; use the largest set you still want   (1 core, at most 1 h)
 #   audit                         reads every stored result: did anything learn from a tool it is judged on?  (1 core, at most 4 h)
 #   collect                       one archive of everything new for the laptop                                (1 core, at most 1 h)
@@ -17,7 +20,7 @@ cd "$(dirname "$0")/.." || exit 2
 go=0; args=()
 for a in "$@"; do if [ "$a" = --go ]; then go=1; else args+=("$a"); fi; done
 set -- "${args[@]}"
-usage() { sed -n 2,16p "$0"; exit 2; }
+usage() { sed -n 2,19p "$0"; exit 2; }
 [ -n "$(git status --porcelain -uno)" ] && { echo "tracked files were changed here; commit on the laptop and pull" >&2; exit 3; }
 
 # value KEY SECTION reads "  KEY: value" below "SECTION:" of the placement file; the login node needs no python for it
@@ -67,6 +70,15 @@ score)  what="at most 32 core-hours, 0 GPU-hours. This is a look at inner scores
 study)  whole "${1:-}"; f=$1; shift; [ "$#" -ge 1 ] || usage
         what="at most $((16 * f)) core-hours, 0 GPU-hours"
         cmd=(sbatch --partition=cpu_med --array="0-$((f - 1))" --cpus-per-task=4 --time=04:00:00 slurm/v3.sbatch each 4 python -B -W ignore -m v3.decisions.study "$@" --element) ;;
+deploy) [ "$#" -eq 1 ] || usage
+        what="at most 4 core-hours, 0 GPU-hours"
+        cmd=(sbatch --partition=cpu_short --cpus-per-task=4 --time=01:00:00 slurm/v3.sbatch one bash -c 'python -B -W ignore -m v3.evaluation.deployment "$1" --device cpu && exec python -B -W ignore -m v3.evaluation.trace "$1"' deploy "$1") ;;
+deploy-card) [ "$#" -eq 2 ] || usage; card_job "$1"; [ "$1" = v100 ] && partition=gpu_test
+        what="at most 1 GPU-hour"
+        cmd=(sbatch --partition="$partition" --gres=gpu:1 --cpus-per-task="$cpus" --time=01:00:00 slurm/v3.sbatch one python -B -W ignore -m v3.evaluation.deployment "$2" --device cuda) ;;
+adapt)  whole "${1:-}"; f=$1; shift; [ "$#" -ge 1 ] || usage
+        what="at most $((16 * f)) core-hours, 0 GPU-hours. This is a look at wear readings of the support tools; the ledger beside the results records it"
+        cmd=(sbatch --partition=cpu_med --array="0-$((f - 1))" --cpus-per-task=4 --time=04:00:00 slurm/v3.sbatch each 4 python -B -W ignore -m v3.evaluation.adaptation "$@" --element) ;;
 sweep)  what="at most 1 core-hour"
         cmd=(sbatch --partition=cpu_short --cpus-per-task=1 --mem-per-cpu=8G --time=01:00:00 slurm/v3.sbatch one python -B -m experiments.registry sweep "$@") ;;
 audit)  what="at most 4 core-hours"
