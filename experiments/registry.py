@@ -8,6 +8,12 @@
   python -m experiments.registry run      --from P10 --through P12 --protocol locked --resume
   python -m experiments.registry audit    --require-exclusion-closure
   python -m experiments.registry status
+  python -m experiments.registry retry                                                          failed stages may be tried again
+  python -m experiments.registry sweep    --wave 3                                              removes teachers that nothing waits for
+  python -m experiments.registry score    --wave 1 --part 0 8                                   tables of scores, not shown
+  python -m experiments.registry lock     --protocol locked --arms A B --reason "..."          names the finalists before P12
+  python -m experiments.registry collect                                                        one archive of what is new
+  python -m experiments.registry unpack   ARCHIVE                                               on the laptop
 
 Protocols: inner = four rotations inside every outer fold; finalist = all nine; locked = nine tools predict the tenth, for frozen choices only.
 Training runs inside a cluster job, or anywhere with --here for a smoke test."""
@@ -195,10 +201,21 @@ def validate(config):
     return s, h, seeds
 
 
-def places(path=None):
-    """{stage: kind of device}, chosen by the benchmark on the cluster. Empty: every stage where the worker runs."""
+def placement(path=None):
+    """What the benchmark on the cluster found (scripts/v3_bench.py): places {stage: kind of device}, seconds {stage: ...}, workers {kind of
+    device: processes on one card or node}. Without the file every stage is computed where the worker runs."""
+    from v3.training import tasks
+
     path = Path(path or ROOT / "configs/placement.yaml")
-    return yaml.safe_load(path.read_text(encoding="utf8")) or {} if path.exists() else {}
+    got = (yaml.safe_load(path.read_text(encoding="utf8")) or {}) if path.exists() else {}
+    unknown = set(got.get("places", {})) - {*tasks.SEQUENCE, "forecasts"}
+    if unknown:
+        raise ValueError(f"{path}: unknown stages {sorted(unknown)}")
+    return dict(places=got.get("places", {}), seconds={**tasks.SECONDS, **got.get("seconds", {})}, workers=got.get("workers", {}), measured=bool(got.get("seconds")))
+
+
+def places(path=None):
+    return placement(path)["places"]
 
 
 def plan_path(root, name):
@@ -241,7 +258,8 @@ def train(args):
     note(root, "work", plan=str(path))
     tasks.halt_on_signal()
     say = lambda m: print(time.strftime("%H:%M:%S"), m, flush=True)  # noqa: E731
-    return tasks.Worker(todo, root, say, most_s=args.minutes and args.minutes * 60, places=places(args.places)).work()
+    p = placement(args.places)
+    return tasks.Worker(todo, root, say, most_s=args.minutes and args.minutes * 60, places=p["places"], seconds=p["seconds"]).work()
 
 
 def ready(args):
@@ -295,6 +313,95 @@ def closure(root, strict=True, log=print):
     return bad
 
 
+# ---- between the cluster and the laptop -------------------------------------------------------------------------------------------------
+KEEP = ("arms", "scores", "locked", "failed", "notes", "swept", "bench", "plans")    # everything that is read afterwards; the networks stay on the cluster
+
+
+def collect(root, log=print):
+    """One archive with every result file that is new or changed since the last archive, and the checksum of each. Returns its path or None."""
+    import io
+    import tarfile
+
+    root = Path(root)
+    packs = root / "packs"
+    packs.mkdir(parents=True, exist_ok=True)
+    seen = {}
+    for p in sorted(packs.glob("*.json")):
+        seen.update(json.loads(p.read_text(encoding="utf8")))
+    files = [p for k in KEEP for p in sorted((root / k).rglob("*")) if p.is_file() and not p.name.endswith((".tmp", ".lock"))]
+    files += [p for p in (root / "exposure.md",) if p.exists()]
+    ready = lambda p: p.parts[len(root.parts)] != "arms" or (p.parent / "done.json").exists()  # noqa: E731  a run that is being written waits
+    sums = {}
+    for p in files:
+        if ready(p):
+            n, h = p.relative_to(root).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest()
+            if seen.get(n) != h:
+                sums[n] = h
+    if not sums:
+        log("nothing new since the last archive")
+        return None
+    name = f"mdrul-v3-{time.strftime('%Y%m%d-%H%M%S')}"
+    side = packs / f"{name}.tmp"
+    with tarfile.open(side, "w") as tar:
+        listed = json.dumps(sums, indent=0).encode()
+        info = tarfile.TarInfo("sha256.json")
+        info.size = len(listed)
+        tar.addfile(info, io.BytesIO(listed))
+        for n in sums:
+            tar.add(root / n, n)
+    out = packs / f"{name}.tar"
+    side.replace(out)
+    with out.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    (packs / f"{name}.tar.sha256").write_text(f"{digest}  {out.name}\n", encoding="utf8", newline="\n")
+    (packs / f"{name}.json").write_text(json.dumps(sums), encoding="utf8")
+    log(f"{len(sums)} files, {out.stat().st_size / 2**20:.0f} MB: {out}")
+    return out
+
+
+def unpack(path, root, ledger=ROOT / "docs/V3_DATA_EXPOSURE.md", log=print):
+    """Puts an archive of `collect` into the results folder here. Every file is checked; one that is here with other contents is never replaced,
+    a second failure or measurement of the same name is put beside the first. Lines of the exposure ledger are added to the one in docs."""
+    import tarfile
+
+    path, root, new, same = Path(path), Path(root), 0, 0
+    told = Path(f"{path}.sha256")
+    with path.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    if not told.exists() or told.read_text(encoding="utf8").split()[0] != digest:
+        raise ValueError(f"{path.name}: the archive is not the one that was packed (or its .sha256 file is missing)")
+    with tarfile.open(path) as tar:
+        sums = json.loads(tar.extractfile("sha256.json").read())
+        for n, h in sums.items():
+            if n.startswith("/") or ".." in n.split("/") or "\\" in n or ":" in n:      # `Path.is_absolute` accepts "/x" on Windows
+                raise ValueError(f"{n}: not a name inside the results")
+            data = tar.extractfile(n).read()
+            if hashlib.sha256(data).hexdigest() != h:
+                raise ValueError(f"{n}: damaged")
+            if n == "exposure.md":
+                have = Path(ledger).read_text(encoding="utf8")
+                more = [line for line in data.decode().splitlines() if line.startswith("|") and line not in have.splitlines()]
+                with Path(ledger).open("a", encoding="utf8", newline="\n") as f:
+                    f.writelines(line + "\n" for line in more)
+                continue
+            to = root / n
+            if to.exists():
+                old = hashlib.sha256(to.read_bytes()).hexdigest()
+                if old == h:
+                    same += 1
+                    continue
+                if n.split("/")[0] not in ("failed", "bench"):
+                    raise ValueError(f"{to} exists with other contents; nothing was replaced")
+                to.rename(to.with_name(f"{to.name}.{old[:8]}"))                # a second failure or measurement; the first is kept beside it
+            to.parent.mkdir(parents=True, exist_ok=True)
+            side = to.with_name(to.name + ".tmp")
+            side.write_bytes(data)
+            side.replace(to)
+            new += 1
+    log(f"{path.name}: {new} new files, {same} were here already")
+    return new
+
+
 def status(args):
     from v3.training import tasks
 
@@ -310,7 +417,8 @@ def status(args):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=("validate", "expand", "plan", "run", "audit", "status", "sweep"))
+    p.add_argument("what", choices=("validate", "expand", "plan", "run", "audit", "status", "sweep", "retry", "score", "collect", "unpack", "lock"))
+    p.add_argument("archives", nargs="*", help="for unpack")
     p.add_argument("--config", default=str(CONFIG))
     p.add_argument("--protocol", choices=tuple(ROTATIONS), default="inner")
     p.add_argument("--stage", choices=STAGES)
@@ -326,6 +434,8 @@ def main(argv=None):
     p.add_argument("--device", choices=("cpu", "cuda"))
     p.add_argument("--minutes", type=float, help="take no new task after so many minutes")
     p.add_argument("--here", action="store_true")
+    p.add_argument("--reason", help="for lock: why these arms, from inner results only")
+    p.add_argument("--part", type=int, nargs=2, default=(0, 1), help="for score: every n-th arm")
     p.add_argument("--require-exclusion-closure", action="store_true")
     a = p.parse_args(argv)
     a.seeds = a.seeds or ([0] if a.protocol == "inner" else [0, 1, 2])
@@ -336,12 +446,38 @@ def main(argv=None):
         print(f"{len(expand(a.protocol, a.seeds))} jobs in {JOBS}")
     elif a.what == "status":
         status(a)
+    elif a.what == "retry":
+        from v3.training import tasks
+        print(f"{tasks.again(tasks.home())} failed stages may be tried again; their records are kept")
+    elif a.what == "score":
+        from v3.evaluation import compare
+        compare.prepare(chosen(a.wave, a.arms, a.light), a.folds, ROTATIONS[a.protocol], tuple(a.seeds), a.part)
+    elif a.what == "lock":
+        from v3.evaluation import locked
+        if not (a.arms and a.reason):
+            raise SystemExit("lock needs --arms and --reason")
+        got = locked.lock([n + "@light" if a.light and not n.endswith("@light") else n for n in a.arms], a.reason, seeds=tuple(a.seeds), folds=a.folds)
+        print(f"{locked.LOCK}: {sorted(got['arms'])}, code {got['code'][:12]}; commit it before anything outside is scored")
+    elif a.what == "collect":
+        from v3.training import tasks
+        collect(tasks.home())
+    elif a.what == "unpack":
+        from v3.training import tasks
+        for one in a.archives:
+            unpack(one, tasks.home())
     elif a.what in ("plan", "sweep", "audit"):
         from v3.training import tasks
         if a.what == "audit":
             closure(tasks.home(), a.require_exclusion_closure)
         else:
             got, _ = planned(a, tasks.home(), a.protocol)
+            if a.what == "plan":
+                p = placement(a.places)
+                rows, chain = tasks.estimate(got, p["seconds"], p["workers"])
+                print("estimate from the benchmark" if p["measured"] else "no benchmark yet: every stage is counted as 60 s, so these hours only show the size of the plan")
+                for place, r in sorted(rows.items()):
+                    print(f"  {place}: {r['tasks']} stages, {r['process_hours']:.0f} process-hours, {r['device_hours']:.0f} hours of " + ("one processor" if place == "cpu" else "one card"))
+                print(f"  the longest chain takes {chain:.1f} h with any number of computers")
             if a.what == "sweep":
                 print("%d teachers removed, %d bytes" % tasks.sweep(got, tasks.home()))
     else:

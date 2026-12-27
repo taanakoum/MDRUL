@@ -4,7 +4,9 @@ A stream holds references into the feature caches, so a release is recognized by
 keyed by kind, bank, encoder revision, checksums of its weights, checksum of the content of every release, transform and code version; it
 depends on no fold, because everything before the trained blocks is frozen and nothing in it is fitted.
 
-  python -B -m v3.encoders.releases force-clean image-clean text      computes the named caches; finished ones are skipped"""
+  python -B -m v3.encoders.releases force-clean image-clean text      computes the named caches; finished ones are skipped
+  python -B -m v3.encoders.releases --part 3 17                       the caches of one of 17 equal parts, for a job on a cluster
+  python -B -m v3.encoders.releases --check                           says which are missing; no error means that training can start"""
 import hashlib
 import io
 import json
@@ -126,6 +128,10 @@ class Store:
                      rows=hashlib.sha256("\n".join(f"{i} {h}" for i, h in contents(kind).items()).encode()).hexdigest())
         return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()[:16], facts
 
+    def has(self, kind, name):
+        key, _ = self.key(kind, name)
+        return (folder() / "prefix" / f"{name}-{key}" / "facts.json").exists()
+
     def arrays(self, kind, name):
         if (kind, name) not in self.opened:
             key, facts = self.key(kind, name)
@@ -216,7 +222,16 @@ def force_rows(net, chunks):
 
 
 if __name__ == "__main__":
-    torch.set_num_threads(1)
-    s = Store()
-    for name in sys.argv[1:]:
-        s.arrays(name.split("-")[0], name)
+    torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", 1)))
+    s, every = Store(), [(k, n) for k in ("force", "image", "text") for n in banks(k)]
+    if sys.argv[1:] == ["--check"]:
+        gone = [n for k, n in every if not s.has(k, n)]
+        print(f"{len(every) - len(gone)} of {len(every)} caches of the encoders are there; missing: {gone}")
+        sys.exit(bool(gone))
+    if sys.argv[1:2] == ["--part"]:
+        i, n = map(int, sys.argv[2:4])
+        every = every[i::n]
+    else:
+        every = [(name.split("-")[0], name) for name in sys.argv[1:]]
+    for kind, name in every:
+        s.arrays(kind, name)

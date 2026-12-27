@@ -241,7 +241,15 @@ def run(one, root=None, log=print):
     settings, how, options = arms.configure(one["arm"])
     role, monitor, tools = tasks.material(one["fold"], one["role"], one["rotations"], one["seed"], json.dumps(options, sort_keys=True))
     epochs = tasks.medians(one, root) if one["role"] == "refit" else None
-    course = Course(role, monitor, settings, how, one["seed"], epochs, lambda *_: None, keys.Disk(root / "stages")).run()
+    done = json.loads((out / "done.json").read_text(encoding="utf8"))
+    # the stages keep the names of the devices that computed them; a missing one raises here, it is never trained again on another device
+    course = Course(role, monitor, settings, how, one["seed"], epochs, lambda *_: None, keys.Disk(root / "stages"), places=done["places"])
+    if course.keys != done["keys"]:
+        raise ValueError(f"{out}: the finished run has other stages than this code would give it")
+    gone = [k for k, name in course.keys.items() if not course.disk.has(name)]
+    if gone:
+        raise FileNotFoundError(f"{out}: the networks of {gone} are not in this folder")
+    course.run()
     got = study(course, tools, log=log)
     if not (out / "draws.npz").exists():
         files.write(out / "draws.npz", dict(one, code=keys.code(), what="forecasts under draws of the adapter"), got["draws"])
@@ -258,15 +266,17 @@ def main():
     p.add_argument("--folds", type=int, nargs="+", default=list(range(10)))
     p.add_argument("--rotations", type=int, default=4, choices=(4, 9))
     p.add_argument("--only", type=int, nargs="+")
+    p.add_argument("--element", action="store_true", help="the fold is the number of this array element")
+    p.add_argument("--part", type=int, nargs=2, default=(0, 1), help="every n-th run, for many processes")
     a = p.parse_args()
+    if a.element:
+        a.folds = [int(os.environ["SLURM_ARRAY_TASK_ID"])]
     from v3.training import tasks
 
     device.use()
-    for arm in a.arms:
-        for s in a.seeds:
-            for f in a.folds:
-                for k in a.only or range(a.rotations):
-                    print(run(tasks.run_of(arm, s, f, f"inner{k}", a.rotations)), flush=True)
+    every = [tasks.run_of(arm, s, f, f"inner{k}", a.rotations) for arm in a.arms for s in a.seeds for f in a.folds for k in a.only or range(a.rotations)]
+    for one in every[a.part[0]::a.part[1]]:
+        print(run(one), flush=True)
 
 
 if __name__ == "__main__":

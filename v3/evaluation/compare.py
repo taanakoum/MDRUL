@@ -7,6 +7,7 @@ Every function that joins outcomes goes through `truth`, which writes a line int
 import argparse
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from v3.training import arms, keys, tasks
 from v3.uncertainty.calibrate import table_of
 
 ROOT = Path(__file__).resolve().parents[2]
-LEDGER = ROOT / "docs/V3_DATA_EXPOSURE.md"
+LEDGER = Path(os.environ.get("P14_LEDGER") or ROOT / "docs/V3_DATA_EXPOSURE.md")   # on a cluster beside the results; `registry unpack` brings the lines home
 MEASURES = ("mae_s", "median_mae_s", "nll", "crps_s", "coverage90", "width90_s", "interval_score_s", "near_over_s", "brier300", "outage_nll", "outage_mae_s", "outage_rise_s", "altered_nll", "criterion",
             "filtered_mae_s", "wear_next_um", "early_nll", "quiet_p90_s", "end_shift_p90_s")
 HALVES = ("N", "P", "A")   # the neural branch, the physical one, and cutting time alone
@@ -147,6 +148,19 @@ def table(arm, folds, known, rotations=4, seeds=(0,), root=None, code=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(dict(out, seeds={str(s): p["mix"] for s, p in zip(seeds, per_seed)})), encoding="utf8")
     return json.loads(path.read_text(encoding="utf8"))
+
+
+def prepare(names, folds=range(10), rotations=4, seeds=(0,), part=(0, 1), log=print):
+    """Scores every arm whose runs are finished and keeps the tables; `part` (i, n) takes every n-th arm, for many processes. Prints no score."""
+    root, mine, known = tasks.home(), sorted(names)[part[0]::part[1]], None
+    for name in mine:
+        gone = sum(not (tasks.folder(tasks.run_of(name, s, f, f"inner{k}", rotations), root) / "done.json").exists() for s in seeds for f in folds for k in range(rotations))
+        if gone:
+            log(f"{name}: {gone} runs are not finished")
+            continue
+        known = known or truth(f"tables of inner scores of {len(mine)} arms, not shown; {rotations} rotations, seeds {list(seeds)}", folds)
+        table(name, folds, known, rotations, tuple(seeds), root)
+        log(f"{name}: scored")
 
 
 def mean_of(rows):
