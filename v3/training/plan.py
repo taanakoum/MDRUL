@@ -53,6 +53,7 @@ class How:
     trajectory: str = "full"          # deterministic, diffusion, jumps, full, none; ar and flow: a sampler that learns from paths of full
     paths: int = 64
     locations: bool = True            # observed-location supervision of the wear paths
+    structural_paths: int = 1024      # simulated lives behind every forecast of branch S
     teacher_router: str = "recursive"  # recursive: the router inside a teacher has teachers of its own; uniform: equal weights there
     combine: str = "sum"              # sum, gradnorm, project
     select: str = "nll"

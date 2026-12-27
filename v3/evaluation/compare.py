@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LEDGER = Path(os.environ.get("P14_LEDGER") or ROOT / "docs/V3_DATA_EXPOSURE.md")   # on a cluster beside the results; `registry unpack` brings the lines home
 MEASURES = ("mae_s", "median_mae_s", "nll", "crps_s", "coverage90", "width90_s", "interval_score_s", "near_over_s", "brier300", "outage_nll", "outage_mae_s", "outage_rise_s", "altered_nll", "criterion",
             "filtered_mae_s", "wear_next_um", "early_nll", "quiet_p90_s", "end_shift_p90_s")
-HALVES = ("N", "P", "A")   # the neural branch, the physical one, and cutting time alone
+HALVES = ("N", "P", "A", "S")   # the neural branch, the physical one, cutting time alone, and the first crossing of simulated wear (undamaged streams only)
 # three primary questions, fixed in advance (handbook 12.6); lower is better
 PRIMARY = dict(robustness="outage_nll", steadiness="quiet_p90_s", early="early_nll")
 GUARDS = dict(mae_s=0.02, near_over_s=0.05, interval_score_s=0.02)
@@ -93,12 +93,12 @@ def half(rows, which):
     """The same records as if only one branch had been published: the standalone neural forecast beside the integrated one, at every query."""
     out = {}
     for key, r in rows.items():
-        if dict(P="p_mu", A="alone_mu", N="n_tail")[which] not in r:
+        if dict(P="p_mu", A="alone_mu", N="n_tail", S="s_log_mass")[which] not in r:
             return None
         own = {k: v for k, v in r.items() if k not in ("log_branch", "p_mu", "p_sd", "mean_s", "quantiles_s")}
         law = files.Remaining(*(torch.from_numpy(np.asarray(r[k], float)) for k in ("alone_mu", "alone_sd", "tau_s"))) if which == "A" else records.law(r, which)
         if which != "N":
-            t = table_of(law if which == "P" else OfAge(law))
+            t = table_of(OfAge(law) if which == "A" else law)
             own.update(n_tail=t.tail.numpy(), n_turn=t.turn.numpy())
         own.update(mean_s=law.mean().numpy(), quantiles_s=law.quantile(torch.tensor(records.LEVELS, dtype=torch.float64)).numpy())
         out[key] = own
@@ -109,7 +109,7 @@ def measured(got, y, wear, classes=None, ends=None):
     """{"mix" | "N" | "P": {tool: {measure: number}}} of one arm, with what the law of past endpoints says."""
     out = dict(mix=analysis.measures(got, y, wear, classes))
     for which in HALVES:
-        each = {f: [half({k: v for k, v in r.items() if k[1] in files.NAMES}, which) for r in rows] for f, rows in got.items()}
+        each = {f: [half({k: v for k, v in r.items() if k[1] in (files.NAMES[:1] if which == "S" else files.NAMES)}, which) for r in rows] for f, rows in got.items()}
         if all(r is not None for rows in each.values() for r in rows):
             out[which] = analysis.measures(each, y, wear, classes)
     for u, row in passed(got, ends or {}).items():

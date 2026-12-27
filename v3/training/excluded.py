@@ -11,6 +11,7 @@ import torch
 from torch.nn import functional as F
 
 from v3 import device
+from v3.dynamics import structural
 from v3.fusion.utility import PAIRS, interactions, over_opportunities
 from v3.objectives import forecast
 from v3.training import loop
@@ -106,11 +107,13 @@ def branch_rows(judge, items, join, course):
     on = x["b"]["valid"] & x["b"]["query"]
     o = judge.net(x["b"])
     laws = judge.laws(o, x, on, router=False)
+    if judge.structural:
+        laws.update(structural.branch(judge, o, on))
     q = judge.routing_inputs(laws, o, x, on)
     x.update(join(on.shape[1], x["items"]))                          # the forecasts are finished
     scores = []
-    for which in "PN":
-        law = laws[which]
+    for which in "PNS":
+        law = laws.get(which)
         if law is None:
             scores.append((None, torch.full((int(on.sum()),), -torch.inf, dtype=torch.float64), None))
         elif laws["part"] is None:
@@ -119,7 +122,8 @@ def branch_rows(judge, items, join, course):
         else:
             scores.append(forecast.sides(laws["part"], law, x["b"]["time"][on], *forecast.ends(x["records"], on)))
     behind, known = scores[1][0], scores[1][2]
-    ahead = torch.stack((scores[0][1], scores[1][1], torch.full_like(scores[1][1], -torch.inf)), -1)
+    ahead = torch.stack([s[1] for s in scores], -1)
+    ahead = torch.where(q["use"], ahead, -torch.inf)                  # a branch without a path left to speak earns nothing
     return dict(q, x=laws["x"], behind=behind, ahead=ahead, known=known & ahead.isfinite().any(-1), stream=on.nonzero()[:, 0])
 
 
@@ -181,7 +185,7 @@ def fit_router(course, name):
         out = loop.run(name, net, {n: 1e-4 for n, _ in net.named_parameters() if n.startswith("router.")}, step, per, how.ceiling(name),
                        None if watch is None else lambda: float((v * routed(watch, log_weight(watch))).sum() / len(course.monitor)), epochs=fixed, start=True, log=course.log)
     best = constant(d, w)
-    fixed = dict(constant=best.log(), equal=torch.log_softmax(torch.where(d["use"][0], 0.0, -torch.inf).double(), -1),
+    fixed = dict(constant=best.log(), equal=torch.log_softmax(torch.where(d["use"].any(0), 0.0, -torch.inf).double(), -1),
                  physical=torch.tensor([0.0, -torch.inf, -torch.inf], dtype=torch.float64), neural=torch.tensor([-torch.inf, 0.0, -torch.inf], dtype=torch.float64))
     with torch.no_grad():
         for side, t, s, n in (("fit", d, w, count), ("watched", watch, None if watch is None else v, len(course.monitor))):

@@ -20,7 +20,7 @@ from v21.training import stages as reference
 from v21.training.replays import collate, monitor_views
 from v3 import device
 from v3.adapters.stochastic import total_divergence
-from v3.dynamics import filtering
+from v3.dynamics import filtering, structural
 from v3.dynamics.stochastic_dynamics import Baseline, WearProcess, energy_all_pairs, noise, path_loss, rollout
 from v3.models import routing, selection
 from v3.models.mdrul import MDRUL, STATE, Settings
@@ -93,6 +93,7 @@ class Course:
                 m.to(torch.get_default_device())
         self.baselines = Baseline(), Baseline()   # running means of the sampled costs in L_path
         self.basis = ((0.0, 1.0), (0.0, 1.0))
+        self.structural = structural.active(self)
         self.memo, self.weighing, self.disk, self.done, self.paths_ready = {}, {}, keys.Memory() if disk is None else disk, None, False
         self.keys = keys.names(self)
 
@@ -101,7 +102,7 @@ class Course:
         """Runs what is missing and goes on from the latest finished stage, whichever arm produced it. side: also the wear paths of P6b, which
         nothing reads before P9a; by default every course but a teacher that stops earlier has them."""
         reach = SEQUENCE.index(until)
-        side = reach >= SEQUENCE.index("P9a") or (not self.inner if side is None else side)
+        side = reach >= SEQUENCE.index("P9a") or (not self.inner or self.structural if side is None else side)
         chain = [k for k in self.keys if k != keys.SIDE and SEQUENCE.index(k) <= reach]
         ready = [i for i, k in enumerate(chain) if self.disk.has(self.keys[k])]
         if ready and (self.done is None or SEQUENCE.index(chain[ready[-1]]) > SEQUENCE.index(self.done)):
@@ -109,7 +110,7 @@ class Course:
         for k in chain:
             if self.done is not None and SEQUENCE.index(k) <= SEQUENCE.index(self.done):
                 continue
-            if side and SEQUENCE.index(k) > SEQUENCE.index(keys.SIDE):
+            if side and SEQUENCE.index(k) > SEQUENCE.index(keys.SIDE) or self.structural and SEQUENCE.index(k) >= SEQUENCE.index("P7c"):
                 self.paths()
             self.finish(k)
         if side and reach >= SEQUENCE.index(keys.SIDE):
@@ -385,8 +386,8 @@ class Course:
 
     # ---- forecasts -----------------------------------------------------------------------------------------------------------
     def laws(self, o, x, on, router=True):
-        """The laws of the chosen events: N, P, their mixture, and the endpoint wrapper. S stays out of the mixture where the
-        endpoint is a threshold fitted afterwards (handbook 8, eligibility)."""
+        """The laws of the chosen events: N, P, S where the endpoint is a crossing of wear, their mixture, and the endpoint wrapper. S stays out
+        where the endpoint is a threshold fitted afterwards (handbook 8, eligibility)."""
         net = self.net
         r = net.neural(**self.rows(o, on))
         out = dict(r, N=r["law"], part=None if net.endpoint is None else net.endpoint(r["x"], x["b"]["time"][on]))
@@ -395,17 +396,21 @@ class Course:
         out["P"] = net.physical({k: x["base"][k][on] for k in ("log_a", "m", "s")})
         if not router:
             return dict(out, mix=out["N"], branch=None)
+        if self.structural and self.paths_ready:
+            out.update(structural.branch(self, o, on))
         q = self.routing_inputs(out, o, x, on)
         out["branch"] = net.router(q["invariant"], q["quality"], q["summaries"], q["use"], latent=r["x"])
-        return dict(out, mix=routing.combine([out["P"], out["N"], out["N"]], out["branch"]))
+        return dict(out, mix=routing.combine([out["P"], out["N"], out.get("S", out["N"])], out["branch"]))
 
     def routing_inputs(self, laws, o, x, on):
-        """What the weights of the branches may read. The third branch, a law of threshold crossings, has no place here while the endpoint
-        is a threshold fitted afterwards; its column stays closed."""
-        n, router = int(on.sum()), self.net.router
-        use = torch.tensor([laws["P"] is not None and "P" in self.settings.branches, "N" in self.settings.branches or laws["P"] is None, False]).expand(n, 3)
+        """What the weights of the branches may read. The column of the third branch, a law of threshold crossings, stays closed where the
+        endpoint is no such crossing, and for a forecast at which every simulated path is over the limit already."""
+        n, router, S = int(on.sum()), self.net.router, laws.get("S")
+        use = torch.tensor([laws["P"] is not None and "P" in self.settings.branches, "N" in self.settings.branches or laws["P"] is None, False]).repeat(n, 1)
+        if S is not None:
+            use[:, 2] = laws["s_use"]
         zero = torch.zeros(n, 2, dtype=torch.float64)
-        summaries = torch.stack([zero if laws["P"] is None else router.describe(laws["P"], use[:, 0]), router.describe(laws["N"], use[:, 1]), zero], 1)
+        summaries = torch.stack([zero if laws["P"] is None else router.describe(laws["P"], use[:, 0]), router.describe(laws["N"], use[:, 1]), zero if S is None else router.describe(S, use[:, 2])], 1)
         return dict(invariant=self.net.invariant(o, x["b"], on), quality=o["quality"][on], summaries=summaries, use=use)
 
     def rows(self, o, on):
@@ -826,14 +831,18 @@ class Course:
         return dict(stack, k=k, h=o["s_slow"][k, j], context=o["s_context"][k, j], common=o["s_common"][k, j] / scale, log_w=o["s_log_w"][k, j], x=x, speed=speed, shift=shift,
                     controls=self.net.ref.governed(x["b"]["regime"])[0][k, j])
 
-    def simulate(self, w, paths, seed, threshold=None, posterior=False, process=None):
+    def simulate(self, w, paths, seed, threshold=None, posterior=False, process=None, common=False):
         """Paths of the wear process from the joint posterior at each forecast; the phase moves with the learned generator, whose memory
-        stays at its last value while simulated wear and phase change."""
+        stays at its last value while simulated wear and phase change. common: every forecast uses the same random numbers."""
         net, process = self.net, self.wear if process is None else process
         g, (n, steps) = torch.Generator().manual_seed(int(seed)), w["times"].shape
         p = w["log_w"].exp()
         d, j = p.shape[1:]
-        drawn = torch.multinomial(p.flatten(1), paths, replacement=True, generator=g)
+        if common:
+            u = torch.rand(1, paths, 1, generator=g, dtype=torch.float64) * p.sum((1, 2))[:, None, None]
+            drawn = (u > p.flatten(1).cumsum(-1)[:, None]).sum(-1).clamp(max=d * j - 1)
+        else:
+            drawn = torch.multinomial(p.flatten(1), paths, replacement=True, generator=g)
         node, phase = drawn // j, drawn % j
         speed, shift = w["speed"].gather(1, node), w["shift"].gather(1, node[..., None].expand(-1, -1, 4))
         r = net.ref
@@ -851,7 +860,10 @@ class Course:
             first = w["on"].float().argmax(1)
             rows = torch.arange(n)
             extra = torch.stack((torch.where(w["on"].any(1), (w["y"] - w["offset"])[rows, first].nan_to_num(0.0), 0.0), w["times"][rows, first]), -1).float()
-        draws = noise(n, paths, steps, g)
+        draws = noise(1 if common else n, paths, steps, g)
+        if common:
+            draws["count"] = torch.rand(1, paths, steps, generator=g, dtype=torch.float64)
+            draws = {name: v.expand(n, *v.shape[1:]) for name, v in draws.items() if torch.is_tensor(v)}
         return rollout(process, dict(h=w["h"], context=w["context"], wear=w["common"], nodes=speed, phase=phase), None, w["times"], phase_step, draws, extra, threshold)
 
     def path_generator(self, h, context, wear, speed, macro, controls, shift):

@@ -16,6 +16,7 @@ from pathlib import Path
 import torch
 
 from v3 import device
+from v3.dynamics import structural
 from v3.training.loop import Saver
 from v3.training.plan import SEQUENCE
 from v21.training import store
@@ -38,7 +39,7 @@ FIRST_USE = {
     "P7a": dict(settings=(), how=(), weights=()),
     "P7b": dict(settings=("decoder", "bins", "layers", "base", "sharing", "state_routing", "trunk", "trunk_width", "trunk_depth", "memory"), how=(),
                 weights=("risk", "routing")),
-    "P7c": dict(settings=("branch_routing", "branches"), how=("teacher_router",), weights=()),
+    "P7c": dict(settings=("branch_routing", "branches"), how=("teacher_router", "structural_paths"), weights=()),
     "P8a": dict(settings=("utility", "interactions", "opportunities", "rejection"), how=("value_inputs", "clip"), weights=()),
     "P8b": dict(settings=("judged_by",), how=("combine",), weights=("neural", "moments", "revision")),
     "P8c": dict(settings=(), how=(), weights=()),
@@ -46,7 +47,7 @@ FIRST_USE = {
     "P9b": dict(settings=(), how=(), weights=()),
     "P9c": dict(settings=(), how=(), weights=())}
 STRUCTURE = ("how.weights", "how.stages", "how.ceilings", "how.frozen")  # listed field by field, or already part of the chain
-SIDE = "P6b"  # the wear paths branch off the chain here and join it again in P9a: nothing between reads them
+SIDE = "P6b"  # the wear paths branch off the chain here and join it again in P9a, or in P7c where the branch of threshold crossings reads them
 # the first stage that may change a part of the network; P4 and P5a rewrite readers of numbers whose scale they set
 PART = {"ref.adapters": "P3", "ref.factors": "P3", "encoders": "P3", "ref.generator": "P5a", "ref.emission": "P5a", "ref.grid": "P5b.0", "ref.filtering": "P5b.0",
         "filtering": "P5b.0", "adjust": "P5b.1", "emission": "P5b.1", "latent": "P5b.1", "personal": "P5b.1", "particles": "P5c", "ref.classes": "P6a", "ref.state_wear": "P5a",
@@ -101,6 +102,8 @@ def names(course):
             row["settings"] = dict(row["settings"], susceptibility=s.susceptibility)
         if stage == "P9a":
             row["paths"] = out.get(SIDE)
+        if stage == "P7c" and structural.active(course):  # the third branch answers from the wear paths
+            row.update(paths=out.get(SIDE), limit=structural.limit(role))
         row["device"] = places.get(stage) or device.tag()
         key = digest(row)
         out[stage] = key

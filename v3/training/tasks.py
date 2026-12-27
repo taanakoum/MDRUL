@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from v3 import device
+from v3.dynamics import structural
 from v3.training import arms, excluded, keys, loop
 from v3.training.plan import SEQUENCE, TEACHER
 
@@ -119,30 +120,31 @@ def facts(run, places=None, root=None, material=material):
 
 # ---- the graph ---------------------------------------------------------------------------------------------------------------------
 def grow(f, until, run, left, tasks, seen):
-    """Adds the chain of one course up to `until`, and everything its stages learn from. Returns the name of the last stage."""
+    """Adds the chain of one course up to `until`, and everything its stages learn from. Returns the names that the course at `until` rests on: its
+    last stage, and the wear paths where a branch of the forecast reads them."""
     mark = (tuple(f.role.fit), until)
     if mark in seen:
         return seen[mark]
-    names, last, side = keys.names(f), None, None
+    names, last, side, crossing = keys.names(f), None, None, structural.active(f)
     for stage, key in names.items():
         if SEQUENCE.index(stage) > SEQUENCE.index(until):
             break
-        if stage == keys.SIDE and f.inner and SEQUENCE.index(until) < SEQUENCE.index("P9a"):
+        if stage == keys.SIDE and f.inner and not crossing and SEQUENCE.index(until) < SEQUENCE.index("P9a"):
             continue                                                  # nothing this teacher does reads them
         if key not in tasks:
             before = [] if last is None else [last]
-            if stage == "P9a" and side:
+            if side and (stage == "P9a" or stage == "P7c" and crossing):
                 before.append(side)
             if excluded.needs(f, stage):
                 for u in f.role.fit:
-                    before.append(grow(f.without(u), excluded.UNTIL[stage], run, tuple(sorted({*left, u})), tasks, seen))
+                    before += grow(f.without(u), excluded.UNTIL[stage], run, tuple(sorted({*left, u})), tasks, seen)
             tasks[key] = dict(stage=stage, needs=sorted(set(before)), run=run, left=list(left), place=f.places.get(stage) or device.tag())
         if stage == keys.SIDE:
             side = key
         else:
             last = key
-    seen[mark] = last
-    return last
+    seen[mark] = [last] + [side] * bool(crossing and side)
+    return seen[mark]
 
 
 def target(run):
@@ -156,7 +158,7 @@ def plan(runs, places=None, root=None, material=material, log=None):
         f = facts(run, places, root, material)
         last = grow(f, SEQUENCE[-1], run, (), tasks, {})
         side = keys.names(f).get(keys.SIDE)
-        tasks[target(run)] = dict(stage="forecasts", needs=sorted({last, side} - {None}), run=run, left=[], place=f.places.get("forecasts") or device.tag())
+        tasks[target(run)] = dict(stage="forecasts", needs=sorted({*last, side} - {None}), run=run, left=[], place=f.places.get("forecasts") or device.tag())
         if log and (n + 1) % 100 == 0:
             log(f"{n + 1} of {len(runs)} runs, {len(tasks)} tasks")
     return tasks

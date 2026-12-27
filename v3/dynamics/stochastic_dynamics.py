@@ -109,7 +109,7 @@ def rollout(process, start, context, times, phase_step=None, draws=None, posteri
         k = process.coefficients(z, F.one_hot(last_state, 4), c, nodes)
         z = z + d[..., None] * k["drift"] + d[..., None].sqrt() * k["noise"] * draws["diffusion"][:, :, s].to(h.dtype)
         mean_count = (d * k["shock"]).double()
-        count = torch.poisson(mean_count.detach(), generator=draws.get("generator")).clamp(max=MOST_JUMPS)
+        count = torch.poisson(mean_count.detach(), generator=draws.get("generator")).clamp(max=MOST_JUMPS) if "count" not in draws else number(mean_count.detach(), draws["count"][:, :, s])
         if process.kind in ("full", "jumps"):
             log_p = log_p + torch.special.xlogy(count, mean_count) - mean_count - torch.lgamma(count + 1)
         jump, each = jumps(count, k["size"], k["spread"], draws["jump"][:, :, s].to(h.dtype))
@@ -131,6 +131,13 @@ def rollout(process, start, context, times, phase_step=None, draws=None, posteri
         before = times[:, s]
     out = {k: torch.stack(v, 2) for k, v in out.items()}
     return dict(out, log_p=log_p, kl=cost, absorbed=absorbed, crossed=crossed, noise=draws["reading"], nodes=nodes, latent=draws["latent"])
+
+
+def number(mean, u):
+    """Poisson numbers up to MOST_JUMPS by their distribution function, from uniform numbers that forecasts can share."""
+    k = torch.arange(MOST_JUMPS, dtype=torch.float64)
+    p = torch.exp(torch.special.xlogy(k, mean[..., None]) - mean[..., None] - torch.lgamma(k + 1))
+    return (u[..., None] > p.cumsum(-1)).sum(-1).double()
 
 
 def noise(b, n, steps, generator=None):

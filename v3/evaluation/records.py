@@ -6,8 +6,9 @@ endpoint that may lie behind. Scores read `law`, so a file is scored by what it 
 import numpy as np
 import torch
 
-from v3.distributions.law import Blend, Lognormal, Mixture
+from v3.distributions.law import Blend, Histogram, Lognormal, Mixture
 from v3.distributions.table import Table, tabulate
+from v3.dynamics import structural
 from v3.models import routing
 from v21.training.stages import resting
 
@@ -15,11 +16,13 @@ LEVELS = (0.05, 0.2, 0.5, 0.95)   # as `v21.evaluation.scores.QUANTILES`: 90% in
 
 
 def branches(r):
-    """{N, P}: the laws of the two branches of a record; P is missing where the arm has none."""
+    """{N, P, S}: the laws of the branches of a record; P is missing where the arm has none, S where no wear paths were simulated."""
     t = lambda k: torch.from_numpy(np.asarray(r[k], float))  # noqa: E731
     out = dict(N=Table(r["n_tail"], r["n_turn"]))
     if "p_mu" in r:
         out["P"] = Mixture(torch.zeros(len(r["p_mu"]), 1, dtype=torch.float64), Lognormal(t("p_mu")[:, None], t("p_sd")[:, None]))
+    if "s_log_mass" in r:
+        out["S"] = Histogram(torch.log_softmax(t("s_log_mass"), -1), float(r["s_excess"][0]) if len(r["s_excess"]) else 1000.0)
     return out
 
 
@@ -30,7 +33,8 @@ def law(r, which="mix"):
         return each[which]
     if "log_branch" not in r:
         return each["N"]
-    whole = Blend([each["P"], each["N"]], torch.from_numpy(np.asarray(r["log_branch"], float)))
+    weight = torch.from_numpy(np.asarray(r["log_branch"], float))
+    whole = Blend([each[k] for k in "PNS"[: weight.shape[-1]]], weight)                  # S has a column only where it was allowed to answer
     return whole if which == "exact" else Table(**tabulate(whole))   # one table: every score of it is a sum over its own segments
 
 
@@ -77,7 +81,9 @@ def of_pass(course, o, x, laws, on, familiar=None):
     if "age_mu" in x["base"]:                                              # what cutting time alone says: the control beside every forecast
         out.update({f"alone_{k}": x["base"][f"age_{k}"][on].detach().double().numpy() for k in ("mu", "sd")})
     if laws["P"] is not None:
-        out.update(p_mu=laws["P"].part.mu[..., 0].numpy(), p_sd=laws["P"].part.sd[..., 0].numpy(), log_branch=laws["branch"].detach()[:, :2].double().numpy())
+        out.update(p_mu=laws["P"].part.mu[..., 0].numpy(), p_sd=laws["P"].part.sd[..., 0].numpy(), log_branch=laws["branch"].detach()[:, : 3 if "S" in laws else 2].double().numpy())
+    if "S" in laws:
+        out.update(s_log_mass=laws["S"].log_mass.numpy().astype(np.float32), s_excess=np.full(int(on.sum()), float(laws["S"].excess)), s_past=laws["s_past"].numpy())
     if laws["part"] is not None:
         out.update({k: laws["part"][k].detach().double().numpy() for k in ("log_pi", "log_not", "alpha", "beta")})
     if laws["log_omega"] is not None:
@@ -177,7 +183,10 @@ def forecasts(course, tools, specs, most=4, check=True, more=("natural",)):
                 stream, extra = on.nonzero()[:, 0].numpy(), None
                 for k, n in enumerate(part):
                     if n in more:
-                        extra = wide(course, o, x, laws, on) if extra is None else extra
+                        if extra is None:
+                            extra = wide(course, o, x, laws, on)
+                            if course.wear is not None and course.paths_ready and "S" not in laws:   # beside the forecast, never inside it
+                                extra.update(structural.diagnostic(course, o, on))
                         got[k].update({name: v[stream == k] for name, v in extra.items()})
             rows.update({(u, n): r for n, r in zip(part, got)})
             for n in part:
