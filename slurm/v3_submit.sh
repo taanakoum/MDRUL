@@ -1,8 +1,8 @@
 #!/bin/bash
 # Prints what a step of V3 would submit and the most it can cost. Submits only with --go, which needs the owner's approval each time.
-# docs/V3_RUCHE_RUNBOOK.md explains the order. ARGS are those of `python -m experiments.registry plan`: --wave 1, --arms A B, --light, --seeds 0, --folds 0 1.
+# docs/V3_RUCHE_RUNBOOK.md explains the order. ARGS are those of `python -m experiments.registry plan`: --wave 1, --dataset matwi, --arms A B, --light, --seeds 0, --folds 0 1.
 #   check                         tests, inputs, weights of the encoders, a made-up course on a real card      (1 card, at most 1 h)
-#   prefix                        frozen parts of the encoders for every recording, photo and clause          (17 x 2 cores, at most 4 h)
+#   prefix [matwi]                frozen parts of the encoders for every recording, photo and clause          (17 or 24 x 2 cores, at most 4 h)
 #   bench v100|a100|cores         every stage timed, alone and side by side; decides the placement            (1 card or 8 cores, at most 6 h)
 #   choose                        table of the measurements and the proposed configs/placement.yaml           (1 core, at most 1 h)
 #   plan ARGS                     the graph of stages and its cost in card-hours                              (2 cores, at most 1 h)
@@ -13,6 +13,11 @@
 #   deploy ARM                    packet by packet: agreement, time and memory, and the trace of one tool     (4 cores, at most 1 h)
 #   deploy-card v100|a100 ARM     the same times on a card that does nothing else                            (1 card, at most 1 h)
 #   adapt F ARMS                  few labels of a new tool, every level, for F folds (0-9) of these arms      (F x 4 cores, at most 4 h)
+#   responses F ARMS              four copies before every release: worth of news, harm of damage, delay       (F x 4 cores, at most 4 h)
+#   contribution F ARMS           what each part has learned and what is lost without it                      (F x 4 cores, at most 4 h)
+#   disagreement ARMS             where simulated wear disagrees with the forecast: which agreement arm is eligible  (2 cores, at most 1 h)
+#   transfer ARMS                 wear, states, endpoint and probes on a held-out dataset (arms to_matwi, ...)       (2 cores, at most 1 h)
+#   panel ARMS                    size, time and memory of finished arms, and their scores at equal time      (1 core, at most 1 h)
 #   sweep ARGS                    removes teachers that no run of these ARGS waits for; use the largest set you still want   (1 core, at most 1 h)
 #   audit                         reads every stored result: did anything learn from a tool it is judged on?  (1 core, at most 4 h)
 #   collect                       one archive of everything new for the laptop                                (1 core, at most 1 h)
@@ -20,7 +25,7 @@ cd "$(dirname "$0")/.." || exit 2
 go=0; args=()
 for a in "$@"; do if [ "$a" = --go ]; then go=1; else args+=("$a"); fi; done
 set -- "${args[@]}"
-usage() { sed -n 2,19p "$0"; exit 2; }
+usage() { sed -n 2,23p "$0"; exit 2; }
 [ -n "$(git status --porcelain -uno)" ] && { echo "tracked files were changed here; commit on the laptop and pull" >&2; exit 3; }
 
 # value KEY SECTION reads "  KEY: value" below "SECTION:" of the placement file; the login node needs no python for it
@@ -38,8 +43,12 @@ name="mdrul3-$step"
 case "$step" in
 check)  what="at most 1 GPU-hour"
         cmd=(sbatch --partition=gpu_test --gres=gpu:1 --cpus-per-task=8 --time=01:00:00 slurm/v3.sbatch one python -B scripts/v3_ready.py --card --tests 6) ;;
-prefix) what="at most 136 core-hours, 0 GPU-hours"
-        cmd=(sbatch --partition=cpu_med --array=0-16 --cpus-per-task=2 --mem-per-cpu=8G --time=04:00:00 slurm/v3.sbatch one bash -c 'OMP_NUM_THREADS=2 exec python -B -m v3.encoders.releases --part "$SLURM_ARRAY_TASK_ID" 17') ;;
+prefix) case "${1:-}" in
+        '')    n=17; module=releases ;;
+        matwi) n=24; module=matwi; name="$name-matwi" ;;
+        *) usage ;; esac
+        what="at most $((8 * n)) core-hours, 0 GPU-hours"
+        cmd=(sbatch --partition=cpu_med --array="0-$((n - 1))" --cpus-per-task=2 --mem-per-cpu=8G --time=04:00:00 slurm/v3.sbatch one bash -c 'OMP_NUM_THREADS=2 exec python -B -m "v3.encoders.$1" --part "$SLURM_ARRAY_TASK_ID" "$2"' prefix "$module" "$n") ;;
 bench)  hours=6
         case "${1:-}" in
         v100|a100) card_job "$1"; what="at most $hours GPU-hours"; name="$name-$1"
@@ -79,6 +88,15 @@ deploy-card) [ "$#" -eq 2 ] || usage; card_job "$1"; [ "$1" = v100 ] && partitio
 adapt)  whole "${1:-}"; f=$1; shift; [ "$#" -ge 1 ] || usage
         what="at most $((16 * f)) core-hours, 0 GPU-hours. This is a look at wear readings of the support tools; the ledger beside the results records it"
         cmd=(sbatch --partition=cpu_med --array="0-$((f - 1))" --cpus-per-task=4 --time=04:00:00 slurm/v3.sbatch each 4 python -B -W ignore -m v3.evaluation.adaptation "$@" --element) ;;
+responses|contribution) whole "${1:-}"; f=$1; shift; [ "$#" -ge 1 ] || usage
+        what="at most $((16 * f)) core-hours, 0 GPU-hours. This is a look at inner scores; the ledger beside the results records it"
+        cmd=(sbatch --partition=cpu_med --array="0-$((f - 1))" --cpus-per-task=4 --time=04:00:00 slurm/v3.sbatch each 4 python -B -W ignore -m "v3.evaluation.$step" "$@" --element) ;;
+disagreement|transfer) [ "$#" -ge 1 ] || usage
+        what="at most 2 core-hours. This is a look at outcomes; the ledger beside the results records it"
+        cmd=(sbatch --partition=cpu_short --cpus-per-task=2 --time=01:00:00 slurm/v3.sbatch one python -B -W ignore -m "v3.evaluation.$step" "$@") ;;
+panel)  [ "$#" -ge 1 ] || usage
+        what="at most 1 core-hour"
+        cmd=(sbatch --partition=cpu_short --cpus-per-task=1 --time=01:00:00 slurm/v3.sbatch one python -B -W ignore -m v3.evaluation.panel "$@") ;;
 sweep)  what="at most 1 core-hour"
         cmd=(sbatch --partition=cpu_short --cpus-per-task=1 --mem-per-cpu=8G --time=01:00:00 slurm/v3.sbatch one python -B -m experiments.registry sweep "$@") ;;
 audit)  what="at most 4 core-hours"

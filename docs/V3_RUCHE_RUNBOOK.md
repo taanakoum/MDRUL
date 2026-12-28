@@ -62,6 +62,8 @@ benchmark says that processors are faster for most stages, the runs belong there
 
 ## 5. Training
 
+These commands are about the main dataset; section 9 is about MATWI.
+
 First the plan, which prints its cost in hours of a card. Approve that number, then submit the same arguments with `train`.
 
 ```bash
@@ -75,10 +77,11 @@ Both kinds of job may run at the same time: they take stages from the same queue
 | Wave | New arms | Runs (10 folds x 4 rotations, seed 0) | Stages with full teachers | Stages with light teachers |
 |---|---:|---:|---:|---:|
 | 1 | 8 | 320 | about 78,000 | about 26,000 |
-| 2 | 100 | 4,000 | about 850,000 | about 285,000 |
-| 3 | 33 | 1,320 | about 260,000 | about 90,000 |
+| 2 | 101 | 4,040 | about 850,000 for the 100 arms counted | about 285,000 for them |
+| 3 | 42 | 1,680 | about 260,000 for the 33 arms counted | about 90,000 for them |
 
-The numbers of stages were counted for outer fold 0 on 2026-12-27 and multiplied by ten, so they are upper estimates.
+The numbers of stages were counted for outer fold 0 on 2026-12-27 and multiplied by ten, so they are upper estimates. The
+arms `u_three_gate`, `q_*` and `s_agreement*` were added after the count; `plan` gives the exact number.
 
 **A decision for the owner.** The handbook trains, for every fit tool, a teacher that never saw it, and these teachers have teachers of their own. That is
 nearly all of the work. The variant `--light` gives the teachers inside teachers equal branch weights instead; a light arm is only ever compared
@@ -124,6 +127,10 @@ python -B -m experiments.registry status             # light enough for the logi
 | `bash slurm/v3_submit.sh deploy full`, then `deploy-card v100 full` | Packet-by-packet agreement with the ordinary pass, time and memory per packet, and `trace.md`: one unseen tool through every part of the model, also with repeated, missing, late, mislabelled and damaged evidence | 4 core-hours, 1 GPU-hour |
 | `bash slurm/v3_submit.sh adapt 10 full` | What 5, 10 and 20 wear readings of a new tool are worth, for every level of adaptation | 160 core-hours |
 | `bash slurm/v3_submit.sh study 10 full strict` | Worth of a photo, inspection policies, forecasts under random draws | 160 core-hours |
+| `bash slurm/v3_submit.sh responses 10 full strict` | Four copies of every tool before each release: what news is worth, what damage costs, how long an answer takes, how often a warning is early | 160 core-hours |
+| `bash slurm/v3_submit.sh contribution 10 full` | How far each part moved, which objective pulls on it, and the forecasts with the part put back to its start or a source's content exchanged | 160 core-hours |
+| `bash slurm/v3_submit.sh disagreement full` | Whether simulated wear has skill at 100, 300 and 600 s, which of the arms `s_agreement*` is therefore eligible (perhaps none), and whether disagreement foretells far-off forecasts | 2 core-hours |
+| `bash slurm/v3_submit.sh panel full m_64 m_128_3 m_256_4 m_linear m_mlp m_shuffled` | Weights, hours and card memory of the scaling arms, and their monitored scores at equal updates and equal time | 1 core-hour |
 | `bash slurm/v3_submit.sh collect` | One archive of everything new, with checksums | 1 core-hour |
 
 On the laptop:
@@ -147,7 +154,39 @@ D:\Project14\envs\p14-mdrul-cpu\Scripts\python -B -m v3.evaluation.compare full 
 The ten tools have been used for development since WP05. The locked result is therefore still exploratory; it only shows that no choice was
 made from it.
 
-## 9. The rest of the plan
+## 9. MATWI, the second dataset
+
+MATWI is trained and scored apart. Its arms are in the same registry and the same queue of stages; `--dataset matwi` chooses them. There are 21:
+11 on the end of the recording (called by that name, it is no failure) and 10 on the wear limit of 200 µm. Only the second endpoint is a limit
+that the source declares, so only there may the structural branch answer. Runs: five released outer folds with four rotations each.
+
+Its licence is not confirmed. The packed files may go to the owner's own account and nowhere else.
+
+| # | Where | Command | What it does | Most it can cost |
+|---|---|---|---|---:|
+| 1 | Laptop | `python -B -m v21.matwi.features windows squares` | Reads the 18 GB release once and keeps the force windows and photo squares; send `cache/features/matwi-ns-v1` | - |
+| 2 | Ruche | `bash slurm/submit.sh matwi-encode`, then `matwi-text` | Frozen features of the reference, which every arm reads | 72 core-hours |
+| 3 | Ruche | `bash slurm/v3_submit.sh prefix matwi` | Frozen parts of the encoders: 24 files, about 75 GB, because a recording has 1.6 times as many chunks, there are three times as many of them, and two windows | 192 core-hours |
+| 4 | Ruche | `bash slurm/v3_submit.sh plan --dataset matwi --wave 1`, then `train` with the same arguments | Wave 1: `matwi`, `matwi_strict`, `matwi_e0`, `matwi_n0000`, `matwi_wear200`, `matwi_wear200_pn` | as the plan says |
+| 5 | Ruche | `bash slurm/v3_submit.sh score --dataset matwi --wave 1` | Tables of scores | 32 core-hours |
+
+`compare` refuses to put arms of two endpoints side by side. The 200 µm endpoint is known only as an interval between two readings, or as not reached: it
+is scored by likelihood, and P10 to P12 refuse it.
+
+### One dataset held out as a whole
+
+These arms train on one dataset and are tested on every tool of the other (handbook 13.1). They read frozen features only, so they need steps 1 and 2
+above and nothing else. One fold, four rotations: which source tools choose the epochs. Outcomes of the held-out dataset are read by `transfer` alone.
+
+| # | Command | What it does | Most it can cost |
+|---|---|---|---:|
+| 1 | `bash slurm/v3_submit.sh plan --dataset to_matwi --wave 2`, then `train` or `train-cores` with the same arguments | Nonastreda to MATWI: `to_matwi`, all factors off, neural only, with report sentences | as the plan says |
+| 2 | the same with `--dataset to_nonastreda` | MATWI to Nonastreda, the same four arms | as the plan says |
+| 3 | `bash slurm/v3_submit.sh transfer to_matwi to_matwi_n0000 to_matwi_strict to_matwi_reports`, then the arms `to_nonastreda*` | Wear error in µm against two controls from the source tools, order of the states, likelihood of the first reading of at least 110 µm, linear probes with 5, 10 and 20 readings | 2 core-hours each |
+
+The arms `to_qit`, `to_matwi_of3` and `to_nonastreda_of3` are the rotation of three datasets. The queue refuses them until QIT-CEMC is here.
+
+## 10. The rest of the plan
 
 | What | Where | State |
 |---|---|---|
