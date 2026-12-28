@@ -39,7 +39,7 @@ python -B scripts/run_tests.py --jobs 3       # same tests as `unittest discover
 | Damage curves from a saved fit | `python -B -m evaluation.stress run ARM`, then `table ARM` |
 
 Arms are in [configs/experiments.yaml](configs/experiments.yaml), the shared protocol in [configs/training.yaml](configs/training.yaml).
-Cluster: [docs/RUCHE.md](docs/RUCHE.md). Problems and their solutions: [docs/PROBLEMS.md](docs/PROBLEMS.md).
+Cluster: [RUCHE_RUNBOOK.md](RUCHE_RUNBOOK.md) for V3, [docs/RUCHE.md](docs/RUCHE.md) for the first version. Problems and their solutions: [docs/PROBLEMS.md](docs/PROBLEMS.md).
 
 ### Repeat the data audit
 

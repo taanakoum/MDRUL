@@ -269,7 +269,7 @@ def train(args):
     from v3.training import tasks
 
     if not (os.environ.get("SLURM_JOB_ID") or args.here):
-        raise SystemExit("training belongs in a cluster job (docs/V3_RUCHE_RUNBOOK.md); --here overrides this for a smoke test")
+        raise SystemExit("training belongs in a cluster job (RUCHE_RUNBOOK.md); --here overrides this for a smoke test")
     device.use(args.device)
     root = tasks.home()
     todo, path = planned(args, root, args.protocol)

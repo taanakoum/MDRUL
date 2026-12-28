@@ -28,7 +28,7 @@ trained model has shown the part to be useful.
 | P11 | `v3/decisions/` | Same |
 | P12 | `experiments/registry.py lock`, `v3/evaluation/locked.py`, `deployment.py` | Same |
 | Structural branch where it is eligible | `v3/dynamics/structural.py`; ten arms on MATWI's 200 µm limit | Same |
-| V3 programme | 186 distinct arms, one graph of stages, `docs/V3_RUCHE_RUNBOOK.md` | Every run |
+| V3 programme | 186 distinct arms, one graph of stages, `RUCHE_RUNBOOK.md` | Every run |
 | Transfer and adaptation | `v3/evaluation/adaptation.py`, with the test that deletes the target's outcomes; `v3/training/domains.py` and `v3/evaluation/transfer.py` hold one dataset out | Every run; the rotation of three datasets waits for QIT-CEMC, which is not here |
 | Handover trace | `v3/evaluation/trace.py` | A trace of a trained model |
 | Requirements matrix with evidence | - | Open |

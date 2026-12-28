@@ -1,6 +1,6 @@
 #!/bin/bash
 # Prints what a step of V3 would submit and the most it can cost. Submits only with --go, which needs the owner's approval each time.
-# docs/V3_RUCHE_RUNBOOK.md explains the order. ARGS are those of `python -m experiments.registry plan`: --wave 1, --dataset matwi, --arms A B, --light, --seeds 0, --folds 0 1.
+# RUCHE_RUNBOOK.md explains the order. ARGS are those of `python -m experiments.registry plan`: --wave 1, --dataset matwi, --arms A B, --light, --seeds 0, --folds 0 1.
 #   check                         tests, inputs, weights of the encoders, a made-up course on a real card      (1 card, at most 1 h)
 #   prefix [matwi]                frozen parts of the encoders for every recording, photo and clause          (17 or 24 x 2 cores, at most 4 h)
 #   bench v100|a100|cores         every stage timed, alone and side by side; decides the placement            (1 card or 8 cores, at most 6 h)

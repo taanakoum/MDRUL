@@ -12,9 +12,9 @@ Four things are kept apart here: code that exists, numbers checked by tests, sup
 
 ## Next, in this order
 
-`docs/V3_RUCHE_RUNBOOK.md` explains every step. Without `--go` a step only prints its command and its largest cost.
+`RUCHE_RUNBOOK.md` explains every step. Without `--go` a step only prints its command and its largest cost.
 
-1. Push `research/mdrul-v3`. Follow sections 2 and 3 of the runbook.
+1. Push `research/mdrul-v3`. Follow part A of the runbook (sections 1 to 7).
 2. On Ruche: `bash slurm/v3_submit.sh check --go`. Go on when its log ends with `ready`.
 3. `bash slurm/v3_submit.sh prefix --go`, then the three `bench` steps, then `choose`.
 4. Commit the measured `configs/placement.yaml`. Until then `train` refuses to start.
@@ -34,6 +34,6 @@ $PY scripts/run_tests.py test_v3 --jobs 3        # every V3 test
 - `docs/REQUIREMENTS_MATRIX.md`: its 91 rows still say NOT_STARTED although most have code and tests. They have to be filled from the code, and
   `tests/test_v3_matrix.py`, which the file names, has to be written. The V2.1 matrix needs the same for transfer (I01, X3) and disagreement (D11).
 - `docs/EXPERIMENT_REGISTRY.md` as a readable form of `experiments/jobs.csv`.
-- MATWI: pack its force windows and photos on the laptop (`python -B -m v21.matwi.features windows squares`), then section 9 of the runbook.
+- MATWI: pack its force windows and photos on the laptop (`python -B -m v21.matwi.features windows squares`), then section 16 of the runbook.
 - The V2.1 reference: 116 arms and its studies, `docs/V21_RUCHE.md`.
 - Decisions of the owner: full or light teachers for waves 2 and 3 (after the bench), QIT-CEMC data, MATWI's licence, the paused fourth wave of the first version.
