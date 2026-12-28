@@ -113,12 +113,14 @@ def one(a):
             out["stages"][stage] = dict(whole=time.perf_counter() - begun, loops={k: seen.pop(k) for k in list(seen)}, peak_mb=torch.cuda.max_memory_reserved() / 2**20 if card else None)
             if card:
                 torch.cuda.reset_peak_memory_stats()
-    try:
-        import resource
-        out["memory_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
-    except ImportError:
-        pass
-    (place / f"done-{a.k}.json").write_text(json.dumps(out), encoding="utf8")
+            try:
+                import resource
+                out["memory_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+            except ImportError:
+                pass
+            side = place / f"done-{a.k}.tmp"                                      # after every stage: a measurement that is cut short keeps what it has
+            side.write_text(json.dumps(out), encoding="utf8")
+            os.replace(side, place / f"done-{a.k}.json")
 
 
 def crowd(a):
@@ -156,11 +158,16 @@ def stage_seconds(row, epochs):
 
 
 def read(root):
+    """Measurements of which every process has written something. A stage counts if all of them finished it."""
     out = []
     for place in sorted(Path(root).glob("*")):
         rows = [json.loads(p.read_text(encoding="utf8")) for p in sorted(place.glob("done-*.json"))]
         if rows and len(rows) == rows[0]["workers"]:
-            out.append(rows)
+            both = set.intersection(*(set(r["stages"]) for r in rows))
+            for r in rows:
+                r["stages"] = {s: v for s, v in r["stages"].items() if s in both}
+            if both:
+                out.append(rows)
     return out
 
 
@@ -184,20 +191,35 @@ def choose(a):
     if len(codes) > 1:
         raise SystemExit(f"measurements of {len(codes)} different versions of the code; move the old ones away")
     epochs = {k: v / 2 for k, v in CEILING.items()}      # stages usually stop near half of their ceiling; the same guess on every device
-    best, seconds, table = {}, {}, []
+    every = [s for s in SEQUENCE if any(s in r[0]["stages"] for r in got)]
+    common = [s for s in every if all(s in r[0]["stages"] for r in got)]          # measurements are compared by the stages that all of them have
+    if not common:
+        raise SystemExit("the measurements share no stage")
+    chain = lambda t: sum(t[s] for s in common)  # noqa: E731
+    best, seconds, table, each = {}, {}, [], {}
     for rows in got:
         r0 = rows[0]
         t = throughput(rows, epochs)
         peak = max((max((s["peak_mb"] or 0) for s in r["stages"].values()) for r in rows), default=0)
-        table.append((r0["tag"], r0["workers"], r0["threads"], r0["label"], sum(t.values()), sum(r.get("memory_mb", 0) for r in rows), peak * len(rows), t))
-        if r0["tag"] not in best or sum(t.values()) < sum(best[r0["tag"]][1].values()):
-            best[r0["tag"]] = (r0, t)
-    stages = [s for s in SEQUENCE if s in got[0][0]["stages"]]
+        each.setdefault(r0["tag"], []).append((r0, t))
+        table.append((r0["tag"], r0["workers"], r0["threads"], r0["label"], chain(t), sum(r.get("memory_mb", 0) for r in rows), peak * len(rows), t))
+        if r0["tag"] not in best or chain(t) < chain(best[r0["tag"]][1]):
+            best[r0["tag"]] = (r0, dict(t))
+    for tag, (r0, t) in best.items():                                            # a stage that the best one did not reach: from the next best that did
+        for s in every:
+            if s not in t:
+                times = [o[s] for _, o in sorted(each[tag], key=lambda m: chain(m[1])) if s in o]
+                if not times:
+                    raise SystemExit(f"{s} was never measured on {tag}: run its bench again")
+                t[s] = times[0]
+    stages = every
+    if len(common) < len(every):
+        print(f"some measurements were cut short; `chain` counts only {', '.join(common)}")
     print("minutes per complete chain of one course, stages at half their ceilings, all processes working")
     print(f"{'device':8}{'procs':>6}{'thr':>4} {'label':8}{'chain':>8}{'RAM GB':>8}{'card GB':>8}  " + "".join(f"{s:>7}" for s in stages))
     for tag, n, thr, label, whole, ram, peak, t in sorted(table):
-        print(f"{tag:8}{n:>6}{thr:>4} {label:8}{whole / 60:>8.1f}{ram / 1024:>8.1f}{peak / 1024:>8.1f}  " + "".join(f"{t[s]:>7.1f}" for s in stages))
-    card = min((k for k in best if k != "cpu"), key=lambda k: sum(best[k][1].values()) / LIMITS.get(k, dict(devices=4))["devices"], default=None)
+        print(f"{tag:8}{n:>6}{thr:>4} {label:8}{whole / 60:>8.1f}{ram / 1024:>8.1f}{peak / 1024:>8.1f}  " + "".join(f"{t[s]:>7.1f}" if s in t else f"{'-':>7}" for s in stages))
+    card = min((k for k in best if k != "cpu"), key=lambda k: chain(best[k][1]) / LIMITS.get(k, dict(devices=4))["devices"], default=None)
     places, worth = {}, {}
     # a card comes with processors of its own: a stage goes there only if the card does more than those would
     least = LIMITS.get(card, dict(cpus=8))["cpus"] if card else 0

@@ -58,6 +58,7 @@ def run(name, root, allowed, step, per_epoch, ceiling, monitor=None, patience=10
     parts, last = [root, *(m for _, m in extra)], ceiling if epochs is None else epochs
     snap = lambda: [copy.deepcopy(m.state_dict()) for m in parts]  # noqa: E731
     history, best, update, first, spent = [], None, 0, 1, 0.0
+    device.peak_mb(start=True)
     with freeze(root, allowed) as gate:
         named = gate.named() + [(f"{k}.{n}", p, m.rate) for k, m in extra for n, p in m.named_parameters() if p.requires_grad]
         if not named:
@@ -111,7 +112,7 @@ def run(name, root, allowed, step, per_epoch, ceiling, monitor=None, patience=10
                     after()
                 update += 1
                 rows.append(dict(record, loss=float(loss.detach())))
-            row = dict(updates=update, **average(rows), **{f"grad_{k}": v for k, v in average(sizes).items()})
+            row = dict(updates=update, seconds=round(spent + time.monotonic() - begun, 2), **average(rows), **{f"grad_{k}": v for k, v in average(sizes).items()})
             done = False
             if monitor is None or epochs is not None:
                 history.append(dict(row, epoch=epoch))
@@ -132,6 +133,6 @@ def run(name, root, allowed, step, per_epoch, ceiling, monitor=None, patience=10
     elif epochs is None and monitor is not None:
         raise ArithmeticError(f"{name}: no epoch passed its acceptance rule")
     out = dict(stage=name, best_epoch=best[1] if best else epochs, monitor=best[0] if best else None, epochs_run=history[-1]["epoch"] if history else 0,
-               updates=update, trained=sum(p.numel() for _, p, _ in named), seconds=round(spent + time.monotonic() - begun, 1), history=history)
+               updates=update, peak_mb=device.peak_mb(), trained=sum(p.numel() for _, p, _ in named), seconds=round(spent + time.monotonic() - begun, 1), history=history)
     log(f"{name}: best epoch {out['best_epoch']} of {out['epochs_run']}, monitor {out['monitor']}, {out['seconds']} s")
     return out

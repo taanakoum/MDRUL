@@ -41,7 +41,7 @@ FIRST_USE = {
                 weights=("risk", "routing")),
     "P7c": dict(settings=("branch_routing", "branches"), how=("teacher_router", "structural_paths"), weights=()),
     "P8a": dict(settings=("utility", "interactions", "opportunities", "rejection"), how=("value_inputs", "clip"), weights=()),
-    "P8b": dict(settings=("judged_by",), how=("combine",), weights=("neural", "moments", "revision")),
+    "P8b": dict(settings=("judged_by",), how=("combine", "agree_at"), weights=("neural", "moments", "revision", "agreement")),
     "P8c": dict(settings=(), how=(), weights=()),
     "P9a": dict(settings=(), how=(), weights=("classes", "sequence", "state_wear", "order", "path", "innovation")),
     "P9b": dict(settings=(), how=(), weights=()),
@@ -104,6 +104,8 @@ def names(course):
             row["paths"] = out.get(SIDE)
         if stage == "P7c" and structural.active(course):  # the third branch answers from the wear paths
             row.update(paths=out.get(SIDE), limit=structural.limit(role))
+        if stage == "P8b" and h.weights.agreement:
+            row["paths"] = out.get(SIDE)
         row["device"] = places.get(stage) or device.tag()
         key = digest(row)
         out[stage] = key

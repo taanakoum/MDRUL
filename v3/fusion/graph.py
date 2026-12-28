@@ -57,7 +57,7 @@ class ConceptGraph(nn.Module):
         super().__init__()
         if kind not in KINDS or kind == "none":
             raise ValueError(kind)
-        self.kind = kind
+        self.kind, self.even = kind, False                                       # even: every eligible source counts the same (`linear.straight`)
         self.value = nn.ModuleList(nn.Linear(64, 64) for _ in range(3))          # family means to summaries V
         self.query = nn.Parameter(torch.zeros(8, 64))
         self.q, self.k, self.v, self.o = (nn.Linear(64, 64, bias=False) for _ in range(4))
@@ -84,7 +84,7 @@ class ConceptGraph(nn.Module):
         some = on.any(-1)
         q = self.q(self.query).unflatten(-1, (4, 16)).transpose(0, 1)
         k, u = (f(v).unflatten(-1, (4, 16)).transpose(1, 2) for f in (self.k, self.v))
-        score = q @ k.transpose(-1, -2) / 4
+        score = q @ k.transpose(-1, -2) / 4 * (0.0 if self.even else 1.0)
         w = torch.softmax(torch.where(some[:, None, None, None], score.masked_fill(~on[:, None, None], -torch.inf), 0.0), -1)
         a = (self.query + self.o((w @ u).transpose(1, 2).flatten(-2))) * some[:, None, None]
         valid = some[:, None].expand(n, 8).clone()

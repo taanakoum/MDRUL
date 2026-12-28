@@ -209,6 +209,27 @@ class Devices(unittest.TestCase):
         self.assertEqual(got["workers"]["v100"], 4)
         self.assertLess(got["seconds"]["P7b"], got["seconds"]["P4"] * 2)
 
+    def test_a_benchmark_that_is_cut_short_still_counts(self):
+        """The time limit ended the measurement with four processes in P7b: P4 counts, and P7b comes from the next best one that has it."""
+        bench = script("v3_bench")
+        stage = lambda update, n: dict(whole=3 * update, loops={n: dict(per_epoch=4, steps=[update] * 3, monitor=[0.0], ceiling=5, loop=3 * update, updates=3)}, peak_mb=1.0)  # noqa: E731
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(bench, "home", lambda: Path(d)):
+            def put(tag, n, times, late=()):
+                (Path(d) / f"{tag}-{n}").mkdir()
+                for k in range(n):
+                    stages = {s: stage(v, s) for s, v in times.items() if not (k in late and s == "P7b")}
+                    (Path(d) / f"{tag}-{n}" / f"done-{k}.json").write_text(json.dumps(dict(workers=n, label="mps", tag=tag, threads=1, code="c", memory_mb=1.0, stages=stages)))
+            put("cpu", 1, dict(P4=40.0, P7b=40.0)), put("v100", 1, dict(P4=2.0, P7b=3.0)), put("v100", 4, dict(P4=4.0, P7b=4.0), late=(1, 3))
+            self.assertEqual([sorted(r[0]["stages"]) for r in bench.read(d)], [["P4", "P7b"], ["P4", "P7b"], ["P4"]])
+            with mock.patch("builtins.print"):
+                bench.choose(None)
+            got = registry.placement(Path(d) / "placement.yaml")
+            self.assertEqual(got["workers"]["v100"], 4)
+            self.assertEqual(set(got["places"]), {"P4", "P7b", "forecasts"})
+            (Path(d) / "v100-1" / "done-0.json").unlink()                          # now nobody measured P7b on the card: say so, never guess
+            with mock.patch("builtins.print"), self.assertRaises(SystemExit):
+                bench.choose(None)
+
     def test_every_stage_has_a_place_in_the_sequence(self):
         self.assertEqual([s for s in registry.STAGES if s in SEQUENCE], list(SEQUENCE))
 

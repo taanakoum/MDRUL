@@ -7,7 +7,7 @@ import torch
 from torch.nn import functional as F
 
 GROUPS = dict(representation=("divergence", "innovation"), state=("sequence", "path", "progression", "classes", "state_wear", "order"),
-              prognosis=("mix", "neural", "risk", "moments", "routing", "revision"), robustness=("robust", "integrity", "diversity"))
+              prognosis=("mix", "neural", "risk", "moments", "routing", "revision", "agreement"), robustness=("robust", "integrity", "diversity"))
 SHARED = ("ref.adapters.", "ref.factors.", "ref.attention.", "ref.bottleneck.", "ref.bridge.", "graph.", "memory.", "encoders.")
 POWER, RATE = 1.5, 1e-3
 

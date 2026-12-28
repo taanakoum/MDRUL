@@ -107,6 +107,31 @@ class Image(unittest.TestCase):
         self.assertEqual(tail.names[0], "encoder.layer.10.attention.q_proj")
 
 
+class Released(unittest.TestCase):
+    """The real files of the main dataset, inputs only."""
+
+    def test_every_capture_and_sentence_of_a_real_stream_is_found(self):
+        """Sentences are copied into a report, so an address does not find them: with it, every arm that trains encoders stopped at its first report."""
+        from data.batch import fit_assets
+        from data.features import folder, series
+        from v21.data import clauses, events, streams
+        from v21.data.events import Spec
+
+        if not (folder() / "clauses.npz").exists() or not (folder() / "force-clean.npz").exists():
+            self.skipTest("the features of the main dataset are not here")
+        tools, said = ("T1", "T2", "T3"), list(clauses.store().values())
+        assets = fit_assets({u: series(u, events.released()[u]) for u in tools}, tools, 3000.0)
+        for spec in (Spec(), Spec(contradict=True, onset=3, length=4, family="contradiction")):
+            s = streams.stream(events.events("T1", spec), spec.view, assets, clauses.store())
+            s = {k: v[:12] if hasattr(v, "__getitem__") and not isinstance(v, dict) and len(v) == len(s["valid"]) else v for k, v in s.items()}
+            r = releases.annotate(s)["release"]
+            self.assertTrue(np.array_equal(r[:, :2] >= 0, s["fresh"][:, :2]))
+            self.assertTrue(np.array_equal(r[:, 2:6] >= 0, s["slot_mask"]))
+            self.assertTrue((r[:, 6:] >= 0).any())
+            for i, j in np.argwhere(r[:, 2:6] >= 0):
+                self.assertTrue(np.array_equal(said[r[i, 2 + j]], s["slots"][i][j]))
+
+
 class Text(unittest.TestCase):
     def setUp(self):
         from transformers import Qwen3Config, Qwen3Model

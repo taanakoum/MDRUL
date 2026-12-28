@@ -104,6 +104,27 @@ class Online:
         return dict(state=size({k: self.state[k] for k in STATE}), captures=size(self.encoded) if self.encoded is not None else 0)
 
 
+def record(course, r, wide=False):
+    """The stored form of the newest forecast of a session (`records.of_pass`), one row. It is written for every packet, also one between two passes."""
+    from v3.evaluation import records
+
+    item, on = r["x"]["items"][0], r["x"]["b"]["valid"]
+    whole = item.stream
+    item.stream = dict({k: v[-1:] for k, v in whole.items()}, query=np.ones(1, bool))
+    offered = {k: getattr(item, k) for k in ("offered", "kept") if getattr(item, k, None) is not None}
+    for k, v in offered.items():
+        setattr(item, k, v[-1:])
+    try:
+        out = records.of_pass(course, r["o"], r["x"], r["laws"], on)[0]
+        if wide:
+            out.update(records.wide(course, r["o"], r["x"], r["laws"], on))
+    finally:
+        item.stream = whole
+        for k, v in offered.items():
+            setattr(item, k, v)
+    return out
+
+
 def last_of(x, n):
     """The batch reduced to its newest packet."""
     return dict(x, b=last(x["b"], n), base=last(x["base"], n))

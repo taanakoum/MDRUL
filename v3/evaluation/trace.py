@@ -22,7 +22,7 @@ import torch
 
 from v3 import device
 from v3.decisions import study, value
-from v3.evaluation import deployment, records
+from v3.evaluation import deployment
 from v3.models import selection
 from v3.uncertainty.calibrate import Calibrated
 from v21.data.events import NATURAL, Spec
@@ -78,24 +78,15 @@ def look(course, session, r, before, answer, correction, ratio, price, seed):
         first, second = laws["N"].part.moments()
         out.update(experts_mean_s=first.detach().reshape(d, 4).double().numpy(), experts_sd_s=(second - first**2).clamp_min(0).sqrt().detach().reshape(d, 4).double().numpy(),
                    expert_weight=laws["log_omega"].exp().detach().reshape(d, 4).double().numpy())
-    use = np.array([laws["P"] is not None and "P" in course.settings.branches, "N" in course.settings.branches or laws["P"] is None, False])
-    share = np.zeros(3)
-    share[: 2] = q(laws["branch"].exp())[:2] if laws["branch"] is not None else (0.0, 1.0)
+    use = laws["use"].reshape(-1).numpy() if "use" in laws else np.array([False, True, False])
+    share = q(laws["branch"].exp()) if laws["branch"] is not None else np.array([0.0, 1.0, 0.0])
     out.update(may_answer=use, branch_weight=share, behind=q(laws["part"]["log_pi"].exp()) if laws["part"] is not None else np.array([math.nan]))
     out["cdf_corrected"] = q(Calibrated(laws["mix"], correction).cdf(at)) if correction is not None else np.full(len(TIMES), math.nan)
     got = paths(course, st, o["who"], seed)
     if got is not None:
         out["wear_paths_um"] = got
     if laws["log_omega"] is not None and answer is not None and "moves" not in out:
-        one = r["x"]["items"][0]
-        whole = one.stream
-        one.stream = dict({k: v[-1:] for k, v in whole.items()}, query=np.ones(1, bool))
-        try:
-            rec = records.of_pass(course, o, r["x"], laws, r["x"]["b"]["valid"])[0]
-            rec.update(records.wide(course, o, r["x"], laws, r["x"]["b"]["valid"]))
-        finally:
-            one.stream = whole
-        b = study.belief(rec)
+        b = study.belief(deployment.record(course, r, wide=True))
         v, e = study.table(b, answer, ratio, price, seed)
         life = torch.tensor([[float(b.gap[0]), value.HORIZON_S]], dtype=torch.float64)
         risk = q(laws["mix"].cdf(life))

@@ -14,8 +14,8 @@ import numpy as np
 import torch
 
 from evaluation import stability
-from v3.evaluation import compare, records
-from v3.training import arms, keys, tasks
+from v3.evaluation import compare, limits, records
+from v3.training import arms, cohorts, keys, tasks
 from v3.uncertainty import calibrate
 from v21.evaluation import inspection, policies, scores
 from v21.evaluation import records as files
@@ -133,9 +133,24 @@ def costs(arm, y, ends, folds=range(10), rotations=4, seeds=(0,), root=None, cod
 
 
 # ---- the lock ----------------------------------------------------------------------------------------------------------------------------------
-def lock(finalists, reason, root=None, path=LOCK, seeds=(0, 1, 2), rotations=9, folds=range(10)):
+def lock_of(names):
+    """One lock per dataset and endpoint."""
+    cohort = cohorts.shared(names)
+    return LOCK if cohort == (cohorts.MAIN, "released") else LOCK.with_name(f"locked-{'-'.join(cohort)}.json")
+
+
+def seconds(known):
+    """Corrections and policies are fitted on endpoints known to the second."""
+    if isinstance(known[0], limits.Limits):
+        raise SystemExit("this endpoint is known only as an interval: its forecasts are compared by likelihood (score), and P10 to P12 do not apply")
+    return known
+
+
+def lock(finalists, reason, root=None, path=None, seeds=(0, 1, 2), rotations=None, folds=None):
     """Writes down what goes outside. reason: why these arms, from inner results only. Refuses to replace a lock."""
-    path, root = Path(path), tasks.home() if root is None else Path(root)
+    dataset = cohorts.shared(finalists)[0]
+    path, root = Path(path or lock_of(finalists)), tasks.home() if root is None else Path(root)
+    rotations, folds = rotations or cohorts.ROTATIONS[dataset]["locked"], cohorts.FOLDS[dataset] if folds is None else folds
     if path.exists():
         raise FileExistsError(f"{path}: the choice is made; a new one is a new experiment with a file of its own")
     code = keys.code()
@@ -146,11 +161,11 @@ def lock(finalists, reason, root=None, path=LOCK, seeds=(0, 1, 2), rotations=9, 
     return data
 
 
-def opened(path=LOCK, root=None):
+def opened(path=None, root=None):
     """The lock, after checking that everything it names is still what it was."""
-    path, root = Path(path), tasks.home() if root is None else Path(root)
+    path, root = Path(path or LOCK), tasks.home() if root is None else Path(root)
     if not path.exists():
-        raise SystemExit("no outer test tool is scored before experiments/locked.json exists: run P10, choose from inner results, then `lock`")
+        raise SystemExit(f"no outer test tool is scored before experiments/{path.name} exists: run P10, choose from inner results, then `lock`")
     data = json.loads(path.read_text(encoding="utf8"))
     if data["code"] != keys.code():
         raise SystemExit(f"the lock belongs to code {data['code'][:12]}, this is {keys.code()[:12]}")
@@ -193,7 +208,9 @@ def run(args, stages):
     root, code = tasks.home(), keys.code()
     names = args.arms or ["full"]
     names = [n + arms.LIGHT if args.light and not n.endswith(arms.LIGHT) else n for n in map(arms.named, names)]
-    place, rotations = root / "locked" / code[:12], 4 if args.protocol == "inner" else 9
+    cohort = cohorts.shared(names)
+    place, rotations = root / "locked" / code[:12], cohorts.ROTATIONS[cohort[0]][args.protocol]
+    args.folds = args.folds or list(cohorts.FOLDS[cohort[0]])
     if "P11a" in stages or "P11b" in stages:
         from v3 import device
         from v3.decisions import study
@@ -204,17 +221,17 @@ def run(args, stages):
                     for k in range(rotations):
                         study.run(tasks.run_of(n, s, f, f"inner{k}", rotations), root)
     if "P10" in stages:
-        y = compare.truth(f"P10: corrections of {' '.join(names)} from inner validation tools", args.folds)[0]
+        y = seconds(compare.truth(f"P10: corrections of {' '.join(names)} from inner validation tools", args.folds, cohort))[0]
         for n in names:
             print(n, write(place / f"{n}-uncertainty.json", uncertainty(n, y, args.folds, rotations, tuple(args.seeds), root))[:12])
     if "P11b" in stages:
-        y, _, _, ends = compare.truth(f"P11b: costs of the photo policies of {' '.join(names)} on inner validation tools", args.folds)
+        y, _, _, ends = seconds(compare.truth(f"P11b: costs of the photo policies of {' '.join(names)} on inner validation tools", args.folds, cohort))
         for n in names:
             print(n, write(place / f"{n}-policies.json", costs(n, y, ends, args.folds, rotations, tuple(args.seeds), root))[:12])
     if "P12" in stages:
-        data = opened(root=root)
-        known = compare.truth(f"P12: the locked look at the outer test tools, {' '.join(data['arms'])}", data["folds"])
-        print("P12", write(place / "outside.json", outside(data, *known, root=root))[:12])
+        data = opened(lock_of(names), root)
+        known = seconds(compare.truth(f"P12: the locked look at the outer test tools, {' '.join(data['arms'])}", data["folds"], cohort))
+        print("P12", write(place / f"outside{lock_of(names).stem.removeprefix('locked')}.json", outside(data, *known, root=root))[:12])
     return 0
 
 

@@ -83,9 +83,9 @@ def supported(course):
     return len(course.role.fit) - 1 >= FEWEST and not (course.inner and course.how.teacher_router == "uniform")
 
 
-def weighs(s):
-    """Has this arm branch weights that are learned?"""
-    return s.branch_routing != "equal" and s.anchored and len([b for b in "PN" if b in s.branches]) > 1
+def weighs(course):
+    """Has this arm branch weights that are learned? Asked of a course or of its facts alone."""
+    return course.settings.branch_routing != "equal" and len(structural.answering(course)) > 1
 
 
 UNTIL = dict(P7c="P7b", P8a="P7c", P9c="P9b")  # how far a teacher is trained before it judges
@@ -95,7 +95,7 @@ def needs(course, stage):
     """The last stage of the teachers this stage learns from, one teacher per fit tool, or None. Asked of a course or of its facts alone."""
     if stage not in UNTIL or not supported(course):
         return None
-    wanted = course.settings.utility != "none" if stage == "P8a" else weighs(course.settings) and not course.held
+    wanted = course.settings.utility != "none" if stage == "P8a" else weighs(course) and not course.held
     return UNTIL[stage] if wanted else None
 
 
@@ -152,7 +152,7 @@ def constant(d, w, steps=500):
 def fit_router(course, name):
     """P7c: weights of the branches, learned from forecasts of tools that were left out. P9c: once more after joint training."""
     net, how, until = course.net, course.how, UNTIL[name]
-    if not weighs(course.settings) or course.fixed("router."):
+    if not weighs(course) or course.fixed("router."):
         course.report[name] = dict(stage=name, skipped="nothing to weigh")
         return
     if course.held:                                                    # latent router: the trunk itself never saw these tools

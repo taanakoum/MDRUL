@@ -22,6 +22,9 @@ class Shelf:
     def __init__(self):
         self.rows = defaultdict(Rows)
 
+    def places(self, kind):
+        return self.rows[kind]
+
     def get(self, kind, rows):
         out = [self.one(kind, int(r)) for r in rows]
         x = {k: torch.cat([o[k] for o in out]) for k in out[0]}

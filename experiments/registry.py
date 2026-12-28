@@ -33,7 +33,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG, JOBS = ROOT / "configs/v3.full.yaml", ROOT / "experiments/jobs.csv"
 STAGES = ("P0", "P1", "P2", "P3", "P4", "P5a", "P5b.0", "P5b.1", "P5c", "P6a", "P6b", "P7a", "P7b", "P7c", "P8a", "P8b", "P8c", "P9a", "P9b", "P9c", "P10", "P11a", "P11b", "P12")
-FOLDS, ROTATIONS = range(10), dict(inner=4, finalist=9, locked=9)
+PROTOCOLS = ("inner", "finalist", "locked")
 
 # the words of the handbook and what they mean in the code; anything else is refused
 WORDS = dict(
@@ -88,33 +88,51 @@ REFERENCES = dict(
 
 
 # ---- jobs --------------------------------------------------------------------------------------------------------------------------
-def runs(names, protocol, seeds, folds=FOLDS):
+def runs(names, protocol, seeds, folds=None):
+    """Folds and rotations are those of the dataset that an arm is about; folds: only these of them."""
+    from v3.training import cohorts
     from v3.training.tasks import run_of
 
-    n = ROTATIONS[protocol]
-    rows = [run_of(a, s, f, f"inner{k}", n) for a in names for s in seeds for f in folds for k in range(n)]
-    return rows + ([run_of(a, s, f, "refit", n) for a in names for s in seeds for f in folds] if protocol == "locked" else [])
+    def of(a):
+        d = cohorts.of(a)[0]
+        return [f for f in cohorts.FOLDS[d] if folds is None or f in folds], cohorts.ROTATIONS[d][protocol]
+    size = {a: of(a) for a in names}
+    rows = [run_of(a, s, f, f"inner{k}", size[a][1]) for a in names for s in seeds for f in size[a][0] for k in range(size[a][1])]
+    return rows + ([run_of(a, s, f, "refit", size[a][1]) for a in names for s in seeds for f in size[a][0]] if protocol == "locked" else [])
 
 
-def chosen(wave=None, names=None, light=False):
-    """Arms by name or up to a wave. light: their variants with cheap teachers (v3.training.arms.LIGHT)."""
-    from v3.training import arms
+def chosen(wave=None, names=None, light=False, dataset="nonastreda"):
+    """Arms by name, or those of a dataset up to a wave. light: their variants with cheap teachers (v3.training.arms.LIGHT)."""
+    from v3.training import arms, cohorts
 
     rows = arms.load()
-    picked = [arms.named(n) for n in names] if names else [n for n, r in rows.items() if wave is None or r["wave"] <= wave]
+    picked = [arms.named(n) for n in names] if names else [n for n, r in rows.items() if (wave is None or r["wave"] <= wave) and cohorts.of(n)[0] == dataset]
     if light:
         picked = [n if n.endswith(arms.LIGHT) else n + arms.LIGHT for n in picked if n != "b_uniform_teachers"]   # that arm is the light parent itself
+    gone = {n: w for n in picked if (w := waits(n))}
+    if gone:
+        raise SystemExit(f"these arms cannot run yet, their data are not here: {gone}")
     return list(dict.fromkeys(picked))
 
 
+def waits(name):
+    """The datasets that an arm needs and that are not here."""
+    from v3.training import cohorts, domains
+
+    return domains.blocked(cohorts.of(name)[0]) if cohorts.of(name)[0] in cohorts.HOLDOUTS else []
+
+
 def eligibility(name):
-    """Which part of an arm cannot act on this dataset, and why."""
-    from v3.training import arms
+    """Which part of an arm cannot act on its endpoint, and why."""
+    from v3.training import arms, cohorts
 
     s, _, _ = arms.configure(name)
-    if "S" in s.branches and s.branches != "PNS":
-        return "structural branch not eligible on wear110: the endpoint is fitted after the end of the recording; the arm runs without it here and with it on MATWI"
-    return "structural branch masked on wear110" if "S" in s.branches else ""
+    if (gone := waits(name)):
+        return f"waits for the release of {', '.join(gone)}, which is not here; the protocol runs on made-up datasets (tests/test_v3_domains.py)"
+    if "S" not in s.branches or cohorts.of(name)[1] in ("wear200", "wear110"):
+        return ""
+    why = "the end of a recording is no wear limit" if cohorts.of(name)[0] == "matwi" else "the 110 um of this endpoint are read off a curve fitted to the whole recording, the source declares no limit"
+    return f"the structural branch may not answer: {why}; its law is stored as a diagnostic, and the arms matwi_wear200* use it"
 
 
 def jobs(protocol="inner", seeds=(0, 1, 2)):
@@ -227,7 +245,7 @@ def planned(args, root, protocol):
     """The stored plan of these runs; made now if it is missing. A refit is planned once its rotations are finished."""
     from v3.training import tasks
 
-    names = chosen(args.wave, args.arms, args.light)
+    names = chosen(args.wave, args.arms, args.light, args.dataset)
     table = runs(names, protocol, args.seeds, args.folds)
     if protocol == "locked":
         done = lambda r: all((tasks.folder(dict(r, role=f"inner{k}"), root) / "done.json").exists() for k in range(r["rotations"]))  # noqa: E731
@@ -300,8 +318,8 @@ def closure(root, strict=True, log=print):
         if hashlib.sha256(f.read_bytes()).hexdigest() != d["sha256"]:
             bad.append(f"{f}: changed since it was written")
         if d["role"] != "refit":
-            from v21.training import roles
-            fit, monitor, validation = roles.rotations(d["fold"], d["rotations"])[int(d["role"][5:])]
+            from v3.training import cohorts
+            fit, monitor, validation = cohorts.rotations(cohorts.of(d["arm"])[0], d["fold"], d["rotations"])[int(d["role"][5:])]
             if (tuple(d["monitor"]), tuple(d["validation"])) != (tuple(monitor), tuple(validation)) or {*d["fit"], *d["held"]} != set(fit):
                 bad.append(f"{path.parent}: not the registered rotation")
     books = sum(1 for _ in (root / "swept").glob("*.gz")) if (root / "swept").exists() else 0
@@ -416,11 +434,13 @@ def status(args):
 
 
 def main(argv=None):
+    from v3.training import cohorts
+
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("what", choices=("validate", "expand", "plan", "run", "audit", "status", "sweep", "retry", "score", "collect", "unpack", "lock"))
     p.add_argument("archives", nargs="*", help="for unpack")
     p.add_argument("--config", default=str(CONFIG))
-    p.add_argument("--protocol", choices=tuple(ROTATIONS), default="inner")
+    p.add_argument("--protocol", choices=PROTOCOLS, default="inner")
     p.add_argument("--stage", choices=STAGES)
     p.add_argument("--from", dest="first", choices=STAGES)
     p.add_argument("--through", choices=STAGES)
@@ -428,7 +448,8 @@ def main(argv=None):
     p.add_argument("--arms", nargs="+")
     p.add_argument("--wave", type=int)
     p.add_argument("--seeds", type=int, nargs="+")
-    p.add_argument("--folds", type=int, nargs="+", default=list(FOLDS))
+    p.add_argument("--folds", type=int, nargs="+", help="by default every fold of the arm's dataset")
+    p.add_argument("--dataset", choices=tuple(cohorts.FOLDS), default="nonastreda", help="which dataset's arms --wave means")
     p.add_argument("--light", action="store_true", help="the arms with cheap teachers, compared among themselves")
     p.add_argument("--places")
     p.add_argument("--device", choices=("cpu", "cuda"))
@@ -451,13 +472,14 @@ def main(argv=None):
         print(f"{tasks.again(tasks.home())} failed stages may be tried again; their records are kept")
     elif a.what == "score":
         from v3.evaluation import compare
-        compare.prepare(chosen(a.wave, a.arms, a.light), a.folds, ROTATIONS[a.protocol], tuple(a.seeds), a.part)
+        names = chosen(a.wave, a.arms, a.light, a.dataset)
+        compare.prepare(names, a.folds, cohorts.ROTATIONS[cohorts.of(names[0])[0]][a.protocol], tuple(a.seeds), a.part)
     elif a.what == "lock":
         from v3.evaluation import locked
         if not (a.arms and a.reason):
             raise SystemExit("lock needs --arms and --reason")
         got = locked.lock([n + "@light" if a.light and not n.endswith("@light") else n for n in a.arms], a.reason, seeds=tuple(a.seeds), folds=a.folds)
-        print(f"{locked.LOCK}: {sorted(got['arms'])}, code {got['code'][:12]}; commit it before anything outside is scored")
+        print(f"{locked.lock_of(list(got['arms']))}: {sorted(got['arms'])}, code {got['code'][:12]}; commit it before anything outside is scored")
     elif a.what == "collect":
         from v3.training import tasks
         collect(tasks.home())

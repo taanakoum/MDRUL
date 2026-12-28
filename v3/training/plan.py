@@ -33,6 +33,7 @@ class Weights:
     innovation: float = 0.05       # in P9
     divergence: float = 0.001
     revision: float = 0.0          # 0.1: the eligible zero-gap term of L_rev (registered arm)
+    agreement: float = 0.0         # 0.01: in P8b, towards the risk that simulated wear gives (registered arm, handbook 8.10)
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class How:
     paths: int = 64
     locations: bool = True            # observed-location supervision of the wear paths
     structural_paths: int = 1024      # simulated lives behind every forecast of branch S
+    agree_at: tuple = (100.0, 300.0, 600.0)   # horizons of the agreement term, those where the simulated risk is better than age alone (v3.evaluation.disagreement)
     teacher_router: str = "recursive"  # recursive: the router inside a teacher has teachers of its own; uniform: equal weights there
     combine: str = "sum"              # sum, gradnorm, project
     select: str = "nll"

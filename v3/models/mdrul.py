@@ -36,7 +36,7 @@ from v3.dynamics.neural_generator import RateAdjustment, build, kernel, mlp, rat
 from v3.dynamics.susceptibility import Susceptibility
 from v3.fusion.graph import ConceptGraph
 from v3.fusion.utility import Usefulness
-from v3.models import routing
+from v3.models import linear, routing
 from v3.models.experts import BLOCKS, STATELESS, DirectExperts, FreeMixture, HazardExpert, LognormalExperts, Trunk, plain_trunk
 from v3.models.innovation import Innovation, quality_channels
 from v3.models.reference import Reference
@@ -55,9 +55,9 @@ class Settings:
     opportunities: int = 3             # 1 or 3 scheduled forecasts judge a source
     judged_by: str = "next"            # which judgement enters the gates: that of the next forecast, or "three" (needs opportunities=3)
     rejection: str = "soft"            # soft gates, hard selection, blind selection that never sees the candidate
-    gain: str = "vector"               # unit, scalar, vector
-    generator: str = "state"           # fixed, tied, state, skip
-    emission: str = "coupled"          # gaussian, full, coupled
+    gain: str = "vector"               # unit, scalar, vector, linear
+    generator: str = "state"           # fixed, tied, state, skip, linear
+    emission: str = "coupled"          # gaussian, full, coupled, linear
     susceptibility: str = "nodes"      # fixed, nodes, gaussian, flow
     latent: int = 1                    # width of a sampled susceptibility: 1, 2, 4, 8
     proposal: str = "learned"          # learned, prior
@@ -68,7 +68,7 @@ class Settings:
     layers: int = 2
     base: str = "normal"               # normal, t5
     sharing: str = "four"              # four, shared_state, shared, features
-    state_routing: str = "corrected"   # posterior, corrected, free, direct
+    state_routing: str = "corrected"   # posterior, corrected, free, direct, linear
     branch_routing: str = "gate"       # gate, constant, equal, latent
     branches: str = "PNS"
     trunk: str = "residual"            # residual; linear and mlp with as many weights
@@ -110,18 +110,23 @@ class MDRUL(nn.Module):
         super().__init__()
         self.settings, self.facts, base = s, dict(facts), int(torch.randint(2**31, (1,)))
         sampled = s.susceptibility in ("gaussian", "flow")
+
+        def made(given, full, make):
+            """A part whose setting may be "linear": the full part with nothing inside that bends."""
+            kind, finish = linear.kind(given, full)
+            return lambda: finish(make(kind))
         parts = dict(
             ref=lambda: Reference(s.design(), facts, s.dropped),
             factors=None if s.adapter == "linear" else lambda: StochasticFactors(s.adapter),
-            graph=None if s.graph == "none" else lambda: ConceptGraph(s.graph, s.graph_layers),
-            utility=None if s.utility == "none" else lambda: Usefulness(s.utility, opportunities=s.opportunities),
-            memory=lambda: Innovation(s.gain), adjust=lambda: RateAdjustment(s.generator),
-            emission=lambda: Emission(coupled=s.emission == "coupled", full=s.emission == "full"),
+            graph=None if s.graph == "none" else made(s.graph, "dynamic", lambda k: ConceptGraph(k, s.graph_layers)),
+            utility=None if s.utility == "none" else made(s.utility, "student", lambda k: Usefulness(k, opportunities=s.opportunities)),
+            memory=made(s.gain, "vector", Innovation), adjust=made(s.generator, "state", RateAdjustment),
+            emission=made(s.emission, "coupled", lambda k: Emission(coupled=k == "coupled", full=k == "full")),
             latent=(lambda: Susceptibility(s.latent, s.susceptibility, s.proposal)) if sampled else None,
             trunk=lambda: Trunk(s.trunk_width, s.trunk_depth) if s.trunk == "residual" else plain_trunk(s.trunk),
             experts={"spline": lambda: DirectExperts(s.sharing, s.bins, s.layers, s.base), "lognormal": LognormalExperts, "mdn": FreeMixture,
                      "single": lambda: FreeMixture(1), "hazard": HazardExpert}[s.decoder],
-            routing=lambda: routing.StateRouting(s.state_routing), router=lambda: routing.BranchRouter(s.branch_routing),
+            routing=made(s.state_routing, "corrected", routing.StateRouting), router=lambda: routing.BranchRouter(s.branch_routing),
             endpoint=(lambda: routing.Endpoint()) if s.endpoint == "prospective" else None,
             early=lambda: mlp(160, 64, 2, zero=True))   # one provisional law without any physical forecast, for P4 to P6
         for name, make in parts.items():

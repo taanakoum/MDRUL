@@ -10,7 +10,6 @@ running proves nothing about a wear limit (9.7): for a running tool the direct e
 Forecasts are made before anything else about the target tools is read. The router never moves.
 
     python -m v3.evaluation.adaptation full --folds 0 --only 0          writes adaptation.npz and adaptation.json beside the run"""
-import argparse
 import contextlib
 import copy
 import json
@@ -27,9 +26,9 @@ from torch import nn
 from data.censoring import crossing
 from data.cohort import Labels
 from data.endpoints import WEAR_UM
-from objectives.survival import CENSORED
+from objectives.survival import CENSORED, EXACT
 from v3.encoders.adaptive import LowRank
-from v3.evaluation import deployment, records
+from v3.evaluation import deployment, limits, records
 from v3.training.course import ADAPT, DIRECT, WEAR
 from v3.training.keys import same
 from v21.objectives import supervised as loss
@@ -111,7 +110,7 @@ def with_outcomes(course, item, wear, record):
     return out
 
 
-def prefix(course, reader, u, budget=None, operations=None, limit=WEAR_UM):
+def prefix(course, reader, u, budget=None, operations=None):
     """Support from the beginning of the tool that is forecast afterwards. budget: number of readings; operations: number of operations."""
     item = deployment.first(course, course.item(u), 10**6)
     s = item.stream
@@ -135,8 +134,9 @@ def prefix(course, reader, u, budget=None, operations=None, limit=WEAR_UM):
         raise Unsupported(f"{u} has no reading up to operation {last}")
     before, t = dict(reader.given), np.asarray(s["time"], float)
     wear, at = reader.wear(passes), {of_pass(s["events"][i]): t[i] for i in ends}
+    limit = getattr(course.role.source, "reading_limit_um", WEAR_UM)           # None: the endpoint is the end of a recording, about which no reading tells
     try:
-        record = crossing([at[p] for p in passes], [wear[p] for p in passes], limit)
+        record = NOTHING if limit is None else crossing([at[p] for p in passes], [wear[p] for p in passes], limit)
     except ValueError:                                                        # above the limit from the first reading on: nothing usable
         record = NOTHING
     joined = with_outcomes(course, cut, wear, record)
@@ -380,11 +380,19 @@ def forecasts(course, net, support):
     return out
 
 
+def exact(labels):
+    """Is every endpoint a known moment? A wear limit is passed somewhere between two readings, or later than the last one."""
+    return all(v[0] == EXACT for v in labels.tails.values())
+
+
 def judged(rows, reader_labels):
     """{tool: measures} of forecasts joined with the outcomes of their own tools; called after every forecast is made."""
     from v21.evaluation import analysis
 
-    return analysis.measures({0: [{(u, "natural"): r for u, r in rows.items()}]}, reader_labels.eligible, reader_labels.wear)
+    got, y = {0: [{(u, "natural"): r for u, r in rows.items()}]}, reader_labels
+    if not exact(y):
+        return limits.measures(got, limits.Limits(y.eligible, y.tails), y.wear)
+    return analysis.measures(got, y.eligible, y.wear)
 
 
 def at_home(course, net):
@@ -409,15 +417,18 @@ def supports(course, reader, names, kind, budget, lives=False):
     return out
 
 
-def rehearse(course, name, kind, budget, steps=(*STEPS, USUAL), measure="mae_s"):
-    """Chooses the number of updates in the source domain alone: its monitor tools play the new tools. Without a rehearsal the usual 10 stay."""
-    level = LEVELS[name]
+def rehearse(course, name, kind, budget, steps=(*STEPS, USUAL)):
+    """Chooses the number of updates in the source domain alone: its monitor tools play the new tools. Without a rehearsal the usual 10 stay.
+    The judge is the error in seconds, or the likelihood where nobody knows the seconds."""
+    level, measure = LEVELS[name], "mae_s"
     if level.free or name == "speed" or not course.monitor:
         return USUAL, []
     try:
         plays = supports(course, Reader(course.role.labels), course.monitor, kind, budget, level.lives)
     except Unsupported as e:
         return USUAL, [dict(unsupported=str(e))]
+    if not exact(course.role.labels):
+        measure = "nll"
     rows = []
     for s in plays:
         for k, (net, _) in adapt(course, name, s, steps).items():
@@ -479,9 +490,8 @@ def table(rows, cells, labels):
 def run(one, root=None, budgets=BUDGETS, log=print):
     from v3 import device
     from v3.evaluation.compare import exposed
-    from v3.training import keys, tasks
+    from v3.training import cohorts, keys, tasks
     from v21.evaluation import records as files
-    from v21.training import roles
 
     root = tasks.home() if root is None else root
     out = tasks.folder(one, root)
@@ -489,7 +499,7 @@ def run(one, root=None, budgets=BUDGETS, log=print):
         return out
     course, names, out = deployment.finished(one, root)
     exposed(f"adaptation of {one['arm']} s{one['seed']} f{one['fold']} {one['role']}: wear readings of up to {max(budgets)} passes and endpoints of support tools among {len(names)} inner validation tools")
-    labels = roles.outcomes(names)
+    labels = cohorts.outcomes(*cohorts.of(one["arm"]), names)
     reader = Reader(labels)
     rows, cells = compare(course, names, reader, budgets=budgets, log=log)
     path = out / "adaptation.npz"
@@ -504,22 +514,9 @@ def run(one, root=None, budgets=BUDGETS, log=print):
 
 
 def main():
-    from v3 import device
     from v3.training import tasks
 
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("arms", nargs="+")
-    p.add_argument("--seeds", type=int, nargs="+", default=[0])
-    p.add_argument("--folds", type=int, nargs="+", default=list(range(10)))
-    p.add_argument("--rotations", type=int, default=4, choices=(4, 9))
-    p.add_argument("--only", type=int, nargs="+")
-    p.add_argument("--element", action="store_true", help="the fold is the number of this array element")
-    p.add_argument("--part", type=int, nargs=2, default=(0, 1), help="every n-th run, for many processes")
-    a = p.parse_args()
-    folds = [int(os.environ["SLURM_ARRAY_TASK_ID"])] if a.element else a.folds
-    device.use()
-    every = [tasks.run_of(arm, s, f, f"inner{k}", a.rotations) for arm in a.arms for s in a.seeds for f in folds for k in a.only or range(a.rotations)]
-    for one in every[a.part[0]::a.part[1]]:
+    for one in tasks.asked(__doc__):
         print(run(one), flush=True)
 
 

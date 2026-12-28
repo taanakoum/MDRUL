@@ -5,7 +5,6 @@ with a tool whose photos are taken only on request (V3 handbook 9, 14; experimen
 
 Everything is frozen. The scenarios that train the action value are prefixes of the fit tools; the validation tool only answers. Files hold
 no outcome of a validation tool: costs are computed later, from the times that the policies chose."""
-import argparse
 import json
 import os
 import time
@@ -260,22 +259,9 @@ def run(one, root=None, log=print):
 
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("arms", nargs="+")
-    p.add_argument("--seeds", type=int, nargs="+", default=[0])
-    p.add_argument("--folds", type=int, nargs="+", default=list(range(10)))
-    p.add_argument("--rotations", type=int, default=4, choices=(4, 9))
-    p.add_argument("--only", type=int, nargs="+")
-    p.add_argument("--element", action="store_true", help="the fold is the number of this array element")
-    p.add_argument("--part", type=int, nargs=2, default=(0, 1), help="every n-th run, for many processes")
-    a = p.parse_args()
-    if a.element:
-        a.folds = [int(os.environ["SLURM_ARRAY_TASK_ID"])]
     from v3.training import tasks
 
-    device.use()
-    every = [tasks.run_of(arm, s, f, f"inner{k}", a.rotations) for arm in a.arms for s in a.seeds for f in a.folds for k in a.only or range(a.rotations)]
-    for one in every[a.part[0]::a.part[1]]:
+    for one in tasks.asked(__doc__):
         print(run(one), flush=True)
 
 

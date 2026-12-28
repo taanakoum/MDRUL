@@ -22,7 +22,7 @@ import numpy as np
 
 from v3 import device
 from v3.dynamics import structural
-from v3.training import arms, excluded, keys, loop
+from v3.training import arms, cohorts, excluded, keys, loop
 from v3.training.plan import SEQUENCE, TEACHER
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,6 +38,24 @@ def home():
 
 
 # ---- which runs --------------------------------------------------------------------------------------------------------------------
+def asked(doc, argv=None):
+    """The runs that the command line of a study names, for an array element or one of many processes only its share."""
+    import argparse
+
+    p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("arms", nargs="+")
+    p.add_argument("--seeds", type=int, nargs="+", default=[0])
+    p.add_argument("--folds", type=int, nargs="+", help="by default every fold of the arms' dataset")
+    p.add_argument("--rotations", type=int, default=4, choices=(4, 9))
+    p.add_argument("--only", type=int, nargs="+", help="numbers of the inner roles")
+    p.add_argument("--element", action="store_true", help="the fold is the number of this array element")
+    p.add_argument("--part", type=int, nargs=2, default=(0, 1), help="every n-th run, for many processes")
+    a = p.parse_args(argv)
+    folds = [int(os.environ["SLURM_ARRAY_TASK_ID"])] if a.element else a.folds or cohorts.FOLDS[cohorts.shared(a.arms)[0]]
+    device.use()
+    return [run_of(arm, s, f, f"inner{k}", a.rotations) for arm in a.arms for s in a.seeds for f in folds for k in a.only or range(a.rotations)][a.part[0]::a.part[1]]
+
+
 def run_of(arm, seed, fold, role, rotations=4):
     return dict(arm=arm, seed=int(seed), fold=int(fold), role=role, rotations=int(rotations))
 
@@ -65,9 +83,7 @@ def medians(run, root, code=None):
 @lru_cache(maxsize=4)
 def material(fold, role, rotations, seed, options):
     """(role, monitor, validation) with outcomes of the fit and monitor tools only. Shared by all arms of a worker."""
-    from v21.training import roles
-    options = {k: arms.frozen(v) for k, v in json.loads(options).items()}
-    return roles.refit(fold, seed=seed, **options) if role == "refit" else roles.inner(fold, int(role[5:]), rotations, seed=seed, **options)
+    return cohorts.material(fold, role, rotations, seed, **{k: arms.frozen(v) for k, v in json.loads(options).items()})
 
 
 class Sketch:
@@ -133,7 +149,7 @@ def grow(f, until, run, left, tasks, seen):
             continue                                                  # nothing this teacher does reads them
         if key not in tasks:
             before = [] if last is None else [last]
-            if side and (stage == "P9a" or stage == "P7c" and crossing):
+            if side and (stage == "P9a" or stage == "P7c" and crossing or stage == "P8b" and f.how.weights.agreement):
                 before.append(side)
             if excluded.needs(f, stage):
                 for u in f.role.fit:
@@ -446,6 +462,26 @@ def views():
     return out
 
 
+@lru_cache(maxsize=1)
+def provenance():
+    """What this process computes with (handbook 11, "Run manifest"). changes_sha256: of the uncommitted changes to tracked files, None where there are none."""
+    import platform
+    import subprocess
+    import sys
+
+    import torch
+
+    digest = lambda name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()  # noqa: E731
+    try:
+        diff = subprocess.run(["git", "diff", "HEAD"], cwd=ROOT, capture_output=True, timeout=120).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        diff = b"unknown"
+    return dict(command=" ".join([Path(sys.argv[0]).name, *sys.argv[1:]]), python=platform.python_version(), numpy=np.__version__, torch=torch.__version__, cuda=torch.version.cuda,
+                deterministic=torch.are_deterministic_algorithms_enabled(), threads=torch.get_num_threads(), lock_sha256=digest("requirements.lock"),
+                manifest_sha256=digest("manifest.json"), changes_sha256=hashlib.sha256(diff).hexdigest() if diff else None,
+                job={k: os.environ[k] for k in ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_JOB_PARTITION") if k in os.environ})
+
+
 def finish(course, tools, run, root, log=print, specs=None):
     """Writes the forecasts of the tools whose outcomes the role does not hold, and the record of the training."""
     import torch
@@ -461,7 +497,7 @@ def finish(course, tools, run, root, log=print, specs=None):
     out.mkdir(parents=True, exist_ok=True)
     settings, how, options = arms.configure(run["arm"])
     header = dict(run, model="v3", config=arms.config_sha(run["arm"]), code=keys.code(), commit=commit(), fit=course.role.fit, held=course.held, monitor=course.monitor, validation=tools,
-                  keys=course.keys, places={k: course.places.get(k, device.tag()) for k in course.keys}, settings=repr(settings), how=repr(how), options=options, epochs=course.epochs, device=device.name(), torch=torch.__version__)
+                  keys=course.keys, places={k: course.places.get(k, device.tag()) for k in course.keys}, settings=repr(settings), how=repr(how), options=options, epochs=course.epochs, device=device.name(), torch=torch.__version__, source=course.role.source.name, made_with=provenance())
     path = out / "forecasts.npz"
     if path.exists():                                                 # the job ended between the two files
         path.unlink()

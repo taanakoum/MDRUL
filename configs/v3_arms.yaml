@@ -41,6 +41,7 @@ arms:
   u_quantile: {id: "N4", wave: 2, change: "nineteen quantiles", set: {utility: quantile}}
   u_no_interactions: {id: "N4", wave: 2, change: "without interactions", set: {interactions: false}}
   u_one: {id: "N4", wave: 2, change: "one scheduled forecast in place of three", set: {opportunities: 1}}
+  u_three_gate: {id: "N4", wave: 2, change: "a source is judged by its effect on three forecasts in place of the next", set: {judged_by: three}}
   u_hard: {id: "N4", wave: 2, change: "content-aware selection", set: {rejection: hard}}
   u_blind: {id: "N4", wave: 2, change: "blind withholding", set: {rejection: blind}}
   u_student_inputs: {id: "N4", wave: 3, change: "usefulness learns from this network's own numbers", how: {value_inputs: student}}
@@ -55,8 +56,8 @@ arms:
   x_free_nodes: {id: "N8", wave: 2, change: "state weights without speed nodes", set: {state_routing: direct}}
   x_features: {id: "N8", wave: 2, change: "one trunk with four last layers (the legacy arrangement)", set: {sharing: features}}
 
-  # ---- N9 branches. The structural law has no place where the endpoint is fitted afterwards (Nonastreda): the combinations with S are
-  # registered as not eligible there and run where the endpoint is a wear threshold.
+  # ---- N9 branches. The structural law may not answer where the endpoint is fitted afterwards (Nonastreda): there `full` runs with P and N, and
+  # every combination with S is an arm of `matwi_wear200` below, whose source declares a limit.
   b_neural: {id: "N9", wave: 1, change: "neural branch alone", set: {branches: N}}
   b_physical: {id: "N9", wave: 2, change: "physical branch alone", set: {branches: P}}
   b_equal: {id: "N9", wave: 2, change: "equal weights", set: {branch_routing: equal}}
@@ -97,7 +98,72 @@ arms:
   k_trunk: {id: "audit", wave: 3, change: "trunk never learns", how: {frozen: [trunk]}}
   k_routing: {id: "audit", wave: 3, change: "state routing never learns", how: {frozen: [routing]}}
   k_utility: {id: "audit", wave: 3, change: "usefulness never learns", how: {frozen: [utility, ref.gates.value]}}
+  q_graph: {id: "audit", wave: 3, change: "graph without content or bends", set: {graph: linear}}
+  q_memory: {id: "audit", wave: 3, change: "linear memory cells and gain", set: {gain: linear}}
+  q_adjust: {id: "audit", wave: 3, change: "linear network of the learned rates", set: {generator: linear}}
+  q_emission: {id: "audit", wave: 3, change: "linear conditioners of the couplings", set: {emission: linear}}
+  q_routing: {id: "audit", wave: 3, change: "linear state routing", set: {state_routing: linear}}
+  q_utility: {id: "audit", wave: 3, change: "linear usefulness", set: {utility: linear}}
+  # weak agreement with the first crossing of simulated wear, in P8b only (handbook 8.10). `v3.evaluation.disagreement` says at which horizons that risk is
+  # better than age alone on inner forecasts: only the arm with exactly those horizons is eligible
+  s_agreement: {id: "N9", wave: 3, change: "agrees with simulated wear at 100, 300 and 600 s", weights: {agreement: 0.01}}
+  s_agreement_300: {id: "N9", wave: 3, change: "agrees with simulated wear at 300 and 600 s", weights: {agreement: 0.01}, how: {agree_at: [300.0, 600.0]}}
+  s_agreement_600: {id: "N9", wave: 3, change: "agrees with simulated wear at 600 s", weights: {agreement: 0.01}, how: {agree_at: [600.0]}}
   k_no_pretraining: {id: "audit", wave: 2, change: "without P1 to P3", plan: {stages: []}}
+
+  # ---- MATWI, the second dataset (handbook 2.3, 13; V21-X1). Trained and scored apart: five released outer folds, four rotations. `--dataset matwi`
+  # chooses these arms. Endpoint of the first block: the end of the recording, a proxy and no failure.
+  matwi: {id: "X1", wave: 1, parent: null, change: "the integrated model on MATWI", role: {dataset: matwi}}
+  matwi_strict: {id: "X1", wave: 1, parent: matwi, change: "neural only", set: {anchored: false}, role: {dataset: matwi}}
+  matwi_e0: {id: "X1", wave: 1, parent: matwi, change: "frozen features", how: {encoder: E0}, role: {dataset: matwi}}
+  matwi_n0000: {id: "X1", wave: 1, parent: matwi, change: "all four factors off", role: {dataset: matwi},
+                set: {graph: none, utility: none, generator: fixed, emission: gaussian, decoder: lognormal, gain: unit}}
+  matwi_n0111: {id: "X1", wave: 2, parent: matwi, change: "off: graph and distributional usefulness", set: {graph: none, utility: none}, role: {dataset: matwi}}
+  matwi_n1011: {id: "X1", wave: 2, parent: matwi, change: "off: neural dynamics", set: {generator: fixed, emission: gaussian}, role: {dataset: matwi}}
+  matwi_n1101: {id: "X1", wave: 2, parent: matwi, change: "off: spline decoder", set: {decoder: lognormal}, role: {dataset: matwi}}
+  matwi_n1110: {id: "X1", wave: 2, parent: matwi, change: "off: innovation gain", set: {gain: unit}, role: {dataset: matwi}}
+  matwi_cut: {id: "X1", wave: 2, parent: matwi, change: "the force window ends with the last cutting block", role: {dataset: matwi, window: cut}}
+  matwi_settings: {id: "X1", wave: 2, parent: matwi, change: "speed, feed and depth are read", set: {reference: [[controls, regime]]}, role: {dataset: matwi, known: true}}
+  matwi_cut_settings: {id: "X1", wave: 3, parent: matwi_cut, change: "speed, feed and depth are read", set: {reference: [[controls, regime]]},
+                       role: {dataset: matwi, window: cut, known: true}}
+  # endpoint of the second block: the first reading of at least 200 um, scored by the likelihood of its intervals and open ends
+  matwi_wear200: {id: "N9", wave: 1, parent: null, change: "P, N and S on MATWI's wear limit", role: {dataset: matwi, version: wear200}}
+  matwi_wear200_pn: {id: "N9", wave: 1, parent: matwi_wear200, change: "without the structural branch", set: {branches: PN}, role: {dataset: matwi, version: wear200}}
+  matwi_wear200_ns: {id: "N9", wave: 2, parent: matwi_wear200, change: "without the physical branch", set: {branches: NS}, role: {dataset: matwi, version: wear200}}
+  matwi_wear200_ps: {id: "N9", wave: 2, parent: matwi_wear200, change: "without the neural branch", set: {branches: PS}, role: {dataset: matwi, version: wear200}}
+  matwi_wear200_p: {id: "N9", wave: 2, parent: matwi_wear200, change: "physical branch alone", set: {branches: P}, role: {dataset: matwi, version: wear200}}
+  matwi_wear200_n: {id: "N9", wave: 2, parent: matwi_wear200, change: "neural branch alone", set: {branches: N}, role: {dataset: matwi, version: wear200}}
+  matwi_wear200_s: {id: "N9", wave: 2, parent: matwi_wear200, change: "structural branch alone; the neural one answers for a tool that is over the limit", set: {branches: S},
+                    role: {dataset: matwi, version: wear200}}
+  matwi_wear200_equal: {id: "N9", wave: 2, parent: matwi_wear200, change: "equal weights", set: {branch_routing: equal}, role: {dataset: matwi, version: wear200}}
+  matwi_wear200_constant: {id: "N9", wave: 3, parent: matwi_wear200, change: "constant learned weights", set: {branch_routing: constant}, role: {dataset: matwi, version: wear200}}
+  matwi_wear200_deterministic: {id: "N9", wave: 3, parent: matwi_wear200, change: "structural law from deterministic wear paths", how: {trajectory: deterministic},
+                                role: {dataset: matwi, version: wear200}}
+
+  # ---- one dataset held out as a whole (handbook 13.1). Trained on the others, tested on every tool of the held-out one; endpoint: the first reading of at
+  # least 110 um. First input: force and tool images as fixed features, which every dataset has; the report sentences are an arm. `--dataset to_matwi`, ...
+  to_matwi: {id: "X2", wave: 1, parent: null, change: "Nonastreda to MATWI, force and images", how: {encoder: E0}, role: {dataset: to_matwi, version: wear110, report: none}}
+  to_matwi_n0000: {id: "X2", wave: 1, parent: to_matwi, change: "all four factors off", how: {encoder: E0}, role: {dataset: to_matwi, version: wear110, report: none},
+                   set: {graph: none, utility: none, generator: fixed, emission: gaussian, decoder: lognormal, gain: unit}}
+  to_matwi_strict: {id: "X2", wave: 2, parent: to_matwi, change: "neural only", how: {encoder: E0}, set: {anchored: false}, role: {dataset: to_matwi, version: wear110, report: none}}
+  to_matwi_reports: {id: "X2", wave: 2, parent: to_matwi, change: "with report sentences", how: {encoder: E0}, role: {dataset: to_matwi, version: wear110}}
+  to_nonastreda: {id: "X2", wave: 1, parent: null, change: "MATWI to Nonastreda, force and images", how: {encoder: E0}, role: {dataset: to_nonastreda, version: wear110, report: none}}
+  to_nonastreda_n0000: {id: "X2", wave: 1, parent: to_nonastreda, change: "all four factors off", how: {encoder: E0}, role: {dataset: to_nonastreda, version: wear110, report: none},
+                        set: {graph: none, utility: none, generator: fixed, emission: gaussian, decoder: lognormal, gain: unit}}
+  to_nonastreda_strict: {id: "X2", wave: 2, parent: to_nonastreda, change: "neural only", how: {encoder: E0}, set: {anchored: false}, role: {dataset: to_nonastreda, version: wear110, report: none}}
+  to_nonastreda_reports: {id: "X2", wave: 2, parent: to_nonastreda, change: "with report sentences", how: {encoder: E0}, role: {dataset: to_nonastreda, version: wear110}}
+  # the rotation of three datasets. It waits for the release of QIT-CEMC (`v3.training.domains.MISSING`); the protocol is tested on made-up datasets
+  to_qit: {id: "X2", wave: 1, parent: null, change: "Nonastreda and MATWI to QIT-CEMC, first the dataset is drawn, then the tool", how: {encoder: E0},
+           role: {dataset: to_qit, version: wear110, report: none, weighting: domain}}
+  to_qit_tools: {id: "X2", wave: 1, parent: to_qit, change: "every tool counts the same", how: {encoder: E0}, role: {dataset: to_qit, version: wear110, report: none, weighting: tool}}
+  to_matwi_of3: {id: "X2", wave: 1, parent: null, change: "Nonastreda and QIT-CEMC to MATWI, first the dataset is drawn, then the tool", how: {encoder: E0},
+                 role: {dataset: to_matwi_of3, version: wear110, report: none, weighting: domain}}
+  to_matwi_of3_tools: {id: "X2", wave: 1, parent: to_matwi_of3, change: "every tool counts the same", how: {encoder: E0},
+                       role: {dataset: to_matwi_of3, version: wear110, report: none, weighting: tool}}
+  to_nonastreda_of3: {id: "X2", wave: 1, parent: null, change: "MATWI and QIT-CEMC to Nonastreda, first the dataset is drawn, then the tool", how: {encoder: E0},
+                      role: {dataset: to_nonastreda_of3, version: wear110, report: none, weighting: domain}}
+  to_nonastreda_of3_tools: {id: "X2", wave: 1, parent: to_nonastreda_of3, change: "every tool counts the same", how: {encoder: E0},
+                            role: {dataset: to_nonastreda_of3, version: wear110, report: none, weighting: tool}}
 
 # Each block crosses its axes; a cell equal to `full` is not repeated.
 crosses:

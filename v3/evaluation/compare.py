@@ -3,7 +3,7 @@ neural and its physical half (V3 handbook 12). Tool first, then the mean over to
 
     python -m v3.evaluation.compare full strict --folds 0 1        exploratory look at inner scores, recorded in docs/V3_DATA_EXPOSURE.md
 
-Every function that joins outcomes goes through `truth`, which writes a line into the exposure ledger before it returns them."""
+Arms are compared only within one dataset and endpoint (`v3.training.cohorts`). Every function that joins outcomes goes through `truth`, which writes a line into the exposure ledger before it returns them."""
 import argparse
 import hashlib
 import json
@@ -15,10 +15,11 @@ import data.source  # noqa: F401
 import numpy as np
 import torch
 
+from objectives.survival import EXACT
 from v21.evaluation import analysis, factorial, scores
 from v21.evaluation import records as files
-from v3.evaluation import records
-from v3.training import arms, keys, tasks
+from v3.evaluation import limits, records
+from v3.training import arms, cohorts, keys, tasks
 from v3.uncertainty.calibrate import table_of
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,12 +46,13 @@ def exposed(what, ledger=LEDGER):
         f.write(line)
 
 
-def truth(what, folds=range(10)):
-    """(remaining life {event: s}, wear {event: um}, classes, {tool: life in seconds}) of every tool."""
-    from v21.training import roles
-
-    exposed(what)
-    y = roles.outcomes(sorted({u for f in range(10) for u in roles.test_tools(f)}))
+def truth(what, folds=None, cohort=(cohorts.MAIN, "released")):
+    """(remaining life {event: s}, wear {event: um}, classes, {tool: life in seconds}) of every tool of a cohort. An endpoint known as an interval
+    comes as `limits.Limits` in place of seconds, and the tools' ends as records."""
+    exposed(what if cohort == (cohorts.MAIN, "released") else f"{' '.join(cohort)}: {what}")
+    y = cohorts.outcomes(*cohort)
+    if any(v[0] != EXACT for v in y.tails.values()):
+        return limits.Limits(y.eligible, y.tails), y.wear, y.classes, y.tails
     return y.eligible, y.wear, y.classes, {u: float(v[1]) for u, v in y.tails.items()}
 
 
@@ -107,11 +109,12 @@ def half(rows, which):
 
 def measured(got, y, wear, classes=None, ends=None):
     """{"mix" | "N" | "P": {tool: {measure: number}}} of one arm, with what the law of past endpoints says."""
-    out = dict(mix=analysis.measures(got, y, wear, classes))
+    score = (lambda g: limits.measures(g, y, wear)) if isinstance(y, limits.Limits) else lambda g: analysis.measures(g, y, wear, classes)  # noqa: E731
+    out = dict(mix=score(got))
     for which in HALVES:
         each = {f: [half({k: v for k, v in r.items() if k[1] in (files.NAMES[:1] if which == "S" else files.NAMES)}, which) for r in rows] for f, rows in got.items()}
         if all(r is not None for rows in each.values() for r in rows):
-            out[which] = analysis.measures(each, y, wear, classes)
+            out[which] = score(each)
     for u, row in passed(got, ends or {}).items():
         out["mix"].get(u, {}).update(row)
     return out
@@ -119,19 +122,22 @@ def measured(got, y, wear, classes=None, ends=None):
 
 def passed(got, ends):
     """{tool: how well the forecast knows that the endpoint lies behind}, at every pass end of the recording, also after the endpoint. False
-    reassurance is the probability given to "still ahead" there. ends {tool: life in seconds}."""
+    reassurance is the probability given to "still ahead" there. ends {tool: life in seconds, or the record of an interval}: a moment inside
+    an interval lies on an unknown side and is left out."""
     pool = {}
     for rows in got.values():
         for r in rows:
             for (u, view), rec in r.items():
                 part = records.endpoint(rec) if view == "natural" else None
                 if part is not None and u in ends and len(rec["tau_s"]):
-                    pi, behind = np.exp(part["log_pi"].numpy()), np.asarray(rec["tau_s"], float) >= ends[u]
-                    row = dict(behind_brier=float(((pi - behind) ** 2).mean()))
+                    pi, (ahead, behind) = np.exp(part["log_pi"].numpy()), limits.sides(ends[u], rec["tau_s"])
+                    told, row = ahead | behind, {}
+                    if told.any():
+                        row["behind_brier"] = float(((pi - behind) ** 2)[told].mean())
                     if behind.any():
                         row["false_reassurance"] = float((1 - pi[behind]).mean())
-                    if (~behind).any():
-                        row["false_alarm"] = float(pi[~behind].mean())
+                    if ahead.any():
+                        row["false_alarm"] = float(pi[ahead].mean())
                     pool.setdefault(u, []).append(row)
     return {u: {k: float(np.mean([r[k] for r in v if k in r])) for k in {k for r in v for k in r}} for u, v in pool.items()}
 
@@ -150,16 +156,20 @@ def table(arm, folds, known, rotations=4, seeds=(0,), root=None, code=None):
     return json.loads(path.read_text(encoding="utf8"))
 
 
-def prepare(names, folds=range(10), rotations=4, seeds=(0,), part=(0, 1), log=print):
-    """Scores every arm whose runs are finished and keeps the tables; `part` (i, n) takes every n-th arm, for many processes. Prints no score."""
-    root, mine, known = tasks.home(), sorted(names)[part[0]::part[1]], None
+def prepare(names, folds=None, rotations=4, seeds=(0,), part=(0, 1), log=print):
+    """Scores every arm whose runs are finished and keeps the tables; `part` (i, n) takes every n-th arm, for many processes. Prints no score.
+    folds: of the main dataset; by default every fold of an arm's own one."""
+    root, mine, seen, wanted = tasks.home(), sorted(names)[part[0]::part[1]], {}, folds
     for name in mine:
+        cohort = cohorts.of(name)
+        folds = [f for f in cohorts.FOLDS[cohort[0]] if wanted is None or f in wanted]
         gone = sum(not (tasks.folder(tasks.run_of(name, s, f, f"inner{k}", rotations), root) / "done.json").exists() for s in seeds for f in folds for k in range(rotations))
         if gone:
             log(f"{name}: {gone} runs are not finished")
             continue
-        known = known or truth(f"tables of inner scores of {len(mine)} arms, not shown; {rotations} rotations, seeds {list(seeds)}", folds)
-        table(name, folds, known, rotations, tuple(seeds), root)
+        if cohort not in seen:
+            seen[cohort] = truth(f"tables of inner scores of {len(mine)} arms, not shown; {rotations} rotations, seeds {list(seeds)}", folds, cohort)
+        table(name, folds, seen[cohort], rotations, tuple(seeds), root)
         log(f"{name}: scored")
 
 
@@ -170,14 +180,15 @@ def mean_of(rows):
 
 # ---- comparisons -------------------------------------------------------------------------------------------------------------------------------
 def against_parent(tables, names=MEASURES):
-    """{arm: paired differences to its registered parent}, with the screens of handbook 12.3."""
+    """{arm: paired differences to its registered parent}, with the screens of handbook 12.3, which need errors in seconds: None for a wear limit."""
     out = {}
     for arm, t in tables.items():
         parent = arms.row(arm)["parent"]
         if parent is None or parent not in tables:
             continue
         a, b = t["mix"], tables[parent]["mix"]
-        out[arm] = dict(parent=parent, differences=analysis.compare(a, b, names), screen=analysis.screen(a, b))
+        known = analysis.column(a, "mae_s") and analysis.column(b, "mae_s")
+        out[arm] = dict(parent=parent, differences=analysis.compare(a, b, names), screen=analysis.screen(a, b) if known else None)
     return out
 
 
@@ -221,13 +232,15 @@ def line(name, t):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("arms", nargs="+")
-    p.add_argument("--folds", type=int, nargs="+", default=list(range(10)))
+    p.add_argument("--folds", type=int, nargs="+")
     p.add_argument("--rotations", type=int, default=4, choices=(4, 9))
     p.add_argument("--seeds", type=int, nargs="+", default=[0])
     p.add_argument("--root", type=Path)
     p.add_argument("--code")
     a = p.parse_args()
-    known = truth(f"inner scores of {' '.join(a.arms)}; folds {a.folds}, {a.rotations} rotations, seeds {a.seeds}", a.folds)
+    cohort = cohorts.shared(a.arms)
+    a.folds = a.folds or list(cohorts.FOLDS[cohort[0]])
+    known = truth(f"inner scores of {' '.join(a.arms)}; folds {a.folds}, {a.rotations} rotations, seeds {a.seeds}", a.folds, cohort)
     tables = {n: table(n, a.folds, known, a.rotations, tuple(a.seeds), a.root, a.code) for n in a.arms}
     print(f"{'':18s}  n " + " ".join(f"{k[:9]:>9s}" for k in analysis.SHOWN))
     for n, t in tables.items():
@@ -236,6 +249,9 @@ def main():
                 print(analysis.line(n if which == "mix" else f"  only {which}", t[which]))
     for n, c in against_parent(tables).items():
         d = c["differences"]["criterion"]
+        if d is None:
+            print(f"{n} against {c['parent']}: a tool lacks the criterion")
+            continue
         print(f"{n} against {c['parent']}: criterion {d['mean']:+.3f} {np.round(d['ci95'], 3).tolist()}, better on {d['wins']} of {d['tools']} tools; {c['screen']}")
 
 

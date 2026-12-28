@@ -27,6 +27,15 @@ def tag():
     return "cpu" if STATE["kind"] == "cpu" else next((t for t in ("v100", "a100") if t in n), n)
 
 
+def peak_mb(start=False):
+    """The most memory of the card that this process has held since the last start, in MB; 0 on processors."""
+    if STATE["kind"] == "cpu" or not torch.cuda.is_initialized():
+        return 0
+    if start:
+        torch.cuda.reset_peak_memory_stats()
+    return round(torch.cuda.max_memory_allocated() / 2**20)
+
+
 def batch(cpu, card):
     """How many streams go through the network at once where no gradient is needed. A card is kept busy only by large batches."""
     return cpu if STATE["kind"] == "cpu" else card

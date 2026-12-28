@@ -54,7 +54,7 @@ def build(role, s, how, seed):
 
             net.encoders = AdaptiveEncoders(how.encoder, how.mix, how.adapted, how.ranks,
                                             backbones={k: copy.deepcopy(encoder(k).backbone) for k in ("force", "image")})
-    lives = [[v for e, v in role.labels.eligible.items() if v > 0 and str(e).split("R")[0] == u] for u in role.fit]
+    lives = [[v for v in role.anchors.targets(u).values() if v > 0] for u in role.fit]      # what the physical forecast learns from, too
     net.experts.fit_scale(lives)
     logs = [np.log(np.array(v) / 100) for v in lives if len(v)]
     if logs:
@@ -77,9 +77,9 @@ class Course:
         self.settings, self.prefix, self.inner, self.held, self.places = s, prefix, inner, tuple(held), dict(places or {})
         self.net = build(role, s, how, seed).eval()
         if how.encoder != "E0" and prefix is None:
-            from v3.encoders.releases import Store
+            from v3.encoders.releases import store_of
 
-            self.prefix = Store()
+            self.prefix = store_of(role.source)
         self.facts, self.report = self.net.facts, {"facts": dict(self.net.facts)}
         self.fit_inputs()
         self.after_first = None     # adapters as P1 left them: the fixed target of the reconstruction loss
@@ -91,6 +91,8 @@ class Course:
         for m in (self.wear, self.sampler):
             if m is not None:
                 m.to(torch.get_default_device())
+        if how.weights.agreement and self.wear is None:
+            raise ValueError("agreement with simulated wear needs wear paths")
         self.baselines = Baseline(), Baseline()   # running means of the sampled costs in L_path
         self.basis = ((0.0, 1.0), (0.0, 1.0))
         self.structural = structural.active(self)
@@ -110,7 +112,8 @@ class Course:
         for k in chain:
             if self.done is not None and SEQUENCE.index(k) <= SEQUENCE.index(self.done):
                 continue
-            if side and SEQUENCE.index(k) > SEQUENCE.index(keys.SIDE) or self.structural and SEQUENCE.index(k) >= SEQUENCE.index("P7c"):
+            if side and SEQUENCE.index(k) > SEQUENCE.index(keys.SIDE) or self.structural and SEQUENCE.index(k) >= SEQUENCE.index("P7c") \
+                    or self.how.weights.agreement and k == "P8b":
                 self.paths()
             self.finish(k)
         if side and reach >= SEQUENCE.index(keys.SIDE):
@@ -207,7 +210,7 @@ class Course:
         if self.how.encoder != "E0" and "release" not in i.stream:
             from v3.encoders.releases import annotate
 
-            i.stream = annotate(i.stream)
+            i.stream = annotate(i.stream, self.prefix.places)
         return i
 
     def altered(self, u, k):
@@ -319,7 +322,8 @@ class Course:
     def draw(self, name, epoch, share=lambda _: 1.0, natural_only=False):
         """The tool pairs of one epoch and their altered copies."""
         fit, rng = self.role.fit, np.random.default_rng([self.seed, 43, SEQUENCE.index(name), epoch])
-        order, per = [fit[i] for i in rng.permutation(len(fit))], math.ceil(len(fit) / 2)
+        order = self.role.deal(rng) if hasattr(self.role, "deal") else [fit[i] for i in rng.permutation(len(fit))]     # several datasets: `domains.Mixed`
+        per = math.ceil(len(fit) / 2)
         out = []
         for i in range(per):
             items = []
@@ -400,15 +404,17 @@ class Course:
             out.update(structural.branch(self, o, on))
         q = self.routing_inputs(out, o, x, on)
         out["branch"] = net.router(q["invariant"], q["quality"], q["summaries"], q["use"], latent=r["x"])
-        return dict(out, mix=routing.combine([out["P"], out["N"], out.get("S", out["N"])], out["branch"]))
+        return dict(out, use=q["use"], mix=routing.combine([out["P"], out["N"], out.get("S", out["N"])], out["branch"]))
 
     def routing_inputs(self, laws, o, x, on):
         """What the weights of the branches may read. The column of the third branch, a law of threshold crossings, stays closed where the
-        endpoint is no such crossing, and for a forecast at which every simulated path is over the limit already."""
+        endpoint is no such crossing, and for a forecast at which every simulated path is over the limit already. The neural branch answers wherever
+        no other one may: in an arm without it, before the wear paths are trained and for a tool that is over the limit."""
         n, router, S = int(on.sum()), self.net.router, laws.get("S")
-        use = torch.tensor([laws["P"] is not None and "P" in self.settings.branches, "N" in self.settings.branches or laws["P"] is None, False]).repeat(n, 1)
+        use = torch.tensor([laws["P"] is not None and "P" in self.settings.branches, "N" in self.settings.branches, False]).repeat(n, 1)
         if S is not None:
             use[:, 2] = laws["s_use"]
+        use[:, 1] |= ~use.any(1)
         zero = torch.zeros(n, 2, dtype=torch.float64)
         summaries = torch.stack([zero if laws["P"] is None else router.describe(laws["P"], use[:, 0]), router.describe(laws["N"], use[:, 1]), zero if S is None else router.describe(S, use[:, 2])], 1)
         return dict(invariant=self.net.invariant(o, x["b"], on), quality=o["quality"][on], summaries=summaries, use=use)
@@ -1046,28 +1052,33 @@ class Course:
         """P8b, P8c (L_new) and P9a, P9b (L_joint). Two passes with two owners (handbook 10): the forecasts read the state through the
         differentiable filter, so they train the observation; the likelihood reads the same observation and memories as fixed numbers, so
         it trains the state model and nothing before it."""
-        w, net = self.how.weights, self.net
-
         def step(items, update):
-            x, o = self.learn(items, SEQUENCE.index(name) * 10**6 + update, frozen)
-            terms, weights, laws, on = self.forecast_terms(x, o)
-            if name == "P8c" or everything:
-                terms["innovation"] = loss.reduce(o["surprise"].double(), o["any"] & x["b"]["valid"], x["weight"])
-                weights["innovation"] = w.innovation if everything else w.innovation_first
-            if everything:
-                v = self.view(o, x)
-                keep = loss.usable(x["b"], x["y"])
-                inside = dict(x["b"], valid=x["inside"])
-                source = self.source_terms(v, x, keep)
-                terms.update(integrity=source["integrity"], diversity=source["diversity"], progression=loss.progression(v, x["y"], inside, x["weight"], self.facts, net.ref)[0],
-                             classes=loss.classes(v, x["y"], inside, x["weight"]), state_wear=loss.state_wear(v, x["y"], inside, x["weight"], self.facts),
-                             order=net.ref.state_wear.order_penalty(), robust=self.unmoved(laws["mix"], on, x, items, "mix"), divergence=self.spread_cost(x),
-                             sequence=self.sequence_term(x, o), path=self.path_term(items, update))
-                weights.update({k: getattr(w, k) for k in ("integrity", "diversity", "progression", "classes", "state_wear", "order", "robust", "divergence", "sequence", "path")})
-            value, record = self.combine(terms, weights, name)
-            return value, record
+            return self.combine(*self.joint_terms(items, update, name, everything, frozen), name)
         self.stage(name, rates, step, self.score, start=start, accept=accept)
         self.forget()
+
+    def joint_terms(self, items, update, name="P9b", everything=True, frozen=False):
+        """({term: value}, {term: weight}) of one step of these stages."""
+        w, net = self.how.weights, self.net
+        x, o = self.learn(items, SEQUENCE.index(name) * 10**6 + update, frozen)
+        terms, weights, laws, on = self.forecast_terms(x, o)
+        if name == "P8b" and w.agreement:
+            value, known = structural.disagreement(self, laws, o, on)
+            terms["agreement"], weights["agreement"] = loss.reduce(forecast.spread(value, on), forecast.spread(known, on), x["weight"]), w.agreement
+        if name == "P8c" or everything:
+            terms["innovation"] = loss.reduce(o["surprise"].double(), o["any"] & x["b"]["valid"], x["weight"])
+            weights["innovation"] = w.innovation if everything else w.innovation_first
+        if everything:
+            v = self.view(o, x)
+            keep = loss.usable(x["b"], x["y"])
+            inside = dict(x["b"], valid=x["inside"])
+            source = self.source_terms(v, x, keep)
+            terms.update(integrity=source["integrity"], diversity=source["diversity"], progression=loss.progression(v, x["y"], inside, x["weight"], self.facts, net.ref)[0],
+                         classes=loss.classes(v, x["y"], inside, x["weight"]), state_wear=loss.state_wear(v, x["y"], inside, x["weight"], self.facts),
+                         order=net.ref.state_wear.order_penalty(), robust=self.unmoved(laws["mix"], on, x, items, "mix"), divergence=self.spread_cost(x),
+                         sequence=self.sequence_term(x, o), path=self.path_term(items, update))
+            weights.update({k: getattr(w, k) for k in ("integrity", "diversity", "progression", "classes", "state_wear", "order", "robust", "divergence", "sequence", "path")})
+        return terms, weights
 
     def combine(self, terms, weights, name):
         value, record = loss.total(terms, weights)
@@ -1176,11 +1187,10 @@ def parted(role, monitor, s, seed, held=()):
 
 def apart(role, tools, monitor=()):
     """The role that knows the outcomes of `tools`, and of the tools that choose its epochs, and of no other."""
-    from v21.training.replays import Replays
     from v21.training.usefulness import restrict
 
     known = (*tools, *(u for u in monitor if u in role.labels.tails))
-    return Replays(role.source, tools, restrict(role.labels, known, role.source.series), role.kind, role.seed, role.size, role.noise, role.families, role.inputs)
+    return type(role)(role.source, tools, restrict(role.labels, known, role.source.series), role.kind, role.seed, role.size, role.noise, role.families, role.inputs)
 
 
 def plain(x):

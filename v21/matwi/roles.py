@@ -4,6 +4,7 @@ Endpoint: the end of the recording, by its release name `end_of_recorded_cutting
 Wear: the publishers' readings of kind "flank_wear" and "flank_wear+adhesion". Pure "adhesion" is built-up material, another
 mechanism with readings up to 750 um, and is left out unless `kinds` asks for it. In Set17 every insert keeps its own readings."""
 import csv
+import math
 from functools import lru_cache
 
 import data.source  # noqa: F401
@@ -15,14 +16,36 @@ from data.endpoints import tails, valid_queries
 from data.release import folds
 from v21.matwi import features
 from v21.matwi.source import Recorded, settings_of
+from v21.training import crossfit
 from v21.training.replays import Replays
 
 FLANK, LIMIT_UM = ("flank_wear", "flank_wear+adhesion"), 200.0
 ROTATIONS = 4
 
 
+class Toward(crossfit.Anchors):
+    """The physical forecast of an endpoint that the release does not count down to (outcomes with version "wear200"). A ridge learns the time
+    to the middle of the interval in which the tool passed the limit, and nothing from a tool that never did; the spread of its errors comes
+    from the likelihood of the intervals and of the open ends, as before."""
+
+    def targets(self, u):
+        out = super().targets(u)
+        if not any(math.isnan(v) for v in out.values()):
+            return out
+        kind, exact, lower, upper = self.labels.tails[u]
+        if kind == crossfit.CENSORED:
+            return {}
+        end, last = (exact, exact) if kind == crossfit.EXACT else ((lower + upper) / 2, lower)
+        at = dict(zip(map(str, self.series[u].ids), map(float, self.series[u].tau)))
+        return {e: end - at[e] for e in out if at[e] <= last and at[e] < end}
+
+
 class Cutting(Replays):
     """Replays whose events carry the published cutting speed, feed and depth where the source says so."""
+
+    def __init__(self, source, fit, *a, **k):
+        super().__init__(source, fit, *a, **k)
+        self.anchors = Toward(source.series, self.labels, self.fit, self.kind, self.noise)
 
     def item(self, u, *a, **k):
         i = super().item(u, *a, **k)
@@ -78,7 +101,8 @@ def wear(tools, kinds=FLANK):
 
 def outcomes(tools, version="released", kinds=FLANK):
     """version "released": the end of the recording. "wear200": the first reading of at least 200 um on position 1, known as an interval
-    between two readings, or as not reached by the last reading."""
+    between two readings, or as not reached by the last reading. Then `eligible` still says which forecasts count, but its seconds are NaN:
+    the release counts down to the end of the recording, which is another endpoint."""
     tools = sorted(tools)
     called = {i: n for u in tools for i, n in features.names(u).items() if n.endswith("/end")}
     eligible = {called[i]: v for i, v in valid_queries("matwi", "release", called).items()}
@@ -89,6 +113,7 @@ def outcomes(tools, version="released", kinds=FLANK):
         for u in tools:
             rows = [(at[n], um) for n, um in readings[u].items() if n in at]
             ends[u] = crossing(*zip(*rows), LIMIT_UM)
+        eligible = dict.fromkeys(eligible, math.nan)
     elif version != "released":
         raise ValueError(version)
     return Labels(ends, eligible, {k: v for r in readings.values() for k, v in r.items()}, {})

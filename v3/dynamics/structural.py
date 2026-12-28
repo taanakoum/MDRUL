@@ -33,6 +33,12 @@ def active(course):
     return "S" in course.settings.branches and course.settings.anchored and course.how.trajectory != "none" and limit(course.role) is not None
 
 
+def answering(course):
+    """The branches of an arm that may answer on its endpoint, in the order P, N, S. Asked of a course or of its facts alone."""
+    s = course.settings
+    return "".join(b for b in "PNS" if b in s.branches and (b != "P" or s.anchored) and (b != "S" or active(course)))
+
+
 def excess(role):
     """Mean life beyond the last bin among the fit tools, at least 100 s; 1,000 s where none got that far."""
     beyond = [t - BINS * WIDTH_S for t in role.lives if t > BINS * WIDTH_S]
@@ -110,6 +116,20 @@ def branch(course, o, on, limit_um=None):
     """dict(S: law of the first crossing that is still to come, s_use [Q]: is there any path left to say it, s_past [Q])."""
     counts, past = crossings(course, o, on, limit(course.role) if limit_um is None else limit_um, course.how.structural_paths)
     return dict(S=law(course, counts), s_use=counts.sum(-1) > 0, s_past=past, s_counts=counts)
+
+
+def disagreement(course, laws, o, on):
+    """([Q] mean squared distance over `how.agree_at` between the published risk and that of simulated wear, which gets no gradient; [Q] which forecasts
+    count: those with a path that is still below the limit). Handbook 8.10."""
+    at = course.how.agree_at
+    if any(h % WIDTH_S or h <= 0 for h in at):
+        raise ValueError(f"horizons are whole steps of {WIDTH_S:g} s: {at}")
+    bins = int(max(at) // WIDTH_S)
+    counts, _ = crossings(course, o, on, limit(course.role) or WEAR_UM, course.how.structural_paths, bins)
+    left = counts.sum(-1)
+    risk = counts.cumsum(-1)[:, [int(h // WIDTH_S) - 1 for h in at]] / left.clamp_min(1.0)[:, None]
+    mine = laws["mix"].cdf(torch.tensor(at, dtype=torch.float64).expand(len(left), -1))
+    return (mine - risk).square().mean(-1), left > 0
 
 
 def diagnostic(course, o, on):

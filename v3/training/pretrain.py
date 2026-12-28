@@ -32,13 +32,13 @@ class Group(nn.Module):
 class Passes(reference.Passes):
     """The table of passes; with adaptive encoders its features are recomputed for the rows of every update."""
 
-    def __init__(self, role, tools, refresh=None):
+    def __init__(self, role, tools, refresh=None, find=None):
         super().__init__(role, tools)
         self.refresh, self.last = refresh, (None, None, None)
         if refresh is not None:
             from v3.encoders.releases import passes
 
-            self.data["release"] = passes(role, self.tools, self.n)
+            self.data["release"] = passes(role, self.tools, self.n, find)
 
     def at(self, index):
         """Two terms of one update that ask for the same rows share one run of the encoders."""
@@ -56,7 +56,7 @@ class Pretraining(reference.Pretraining):
         self.course, self.model, self.extras = c, c.net, tuple(h.extras)
         self.refresh = None if c.net.encoders is None else lambda x: c.net.encoders.passes(x, c.prefix)
         old = reference.Passes
-        reference.Passes = lambda *a: Passes(*a, refresh=self.refresh)
+        reference.Passes = lambda *a: Passes(*a, refresh=self.refresh, find=getattr(c.prefix, "places", None))
         try:
             super().__init__(c.net.ref, c.role, c.monitor, plan, c.seed, c.epochs)
         finally:
@@ -112,7 +112,8 @@ class Pretraining(reference.Pretraining):
             epoch, i = divmod(update, per)
             if epoch not in plans:
                 plans.clear()
-                plans[epoch] = reference.epoch_plan(self.fit.count, self.seed, epoch)
+                plan = reference.epoch_plan(self.fit.count, self.seed, epoch)
+                plans[epoch] = c.role.thin(plan, np.random.default_rng([self.seed, 33, epoch])) if hasattr(c.role, "thin") else plan
             rng = torch.Generator().manual_seed(int(np.random.default_rng([self.seed, 32, int(name[1]), update]).integers(2**31)))
             self.updates = update
             return step(plans[epoch][i], rng, update / max(1, planned))

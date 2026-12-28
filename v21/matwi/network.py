@@ -4,6 +4,8 @@ wear memory and the rates of the state model, each with its known flag."""
 import contextlib
 from unittest import mock
 
+import data.source  # noqa: F401
+import numpy as np
 import torch
 
 from v21.models.factors import OperatingContext
@@ -64,10 +66,25 @@ class Settled(Network):
             self.operating.now = None
 
 
+def started(build):
+    """`stages.build` finds the forecasts of a tool by the first letters of their names, which are T02 for the tool Set02, and then starts at
+    half of the fitted lifetime. Here the network starts at the typical remaining life of the fit tools, as on the main dataset."""
+    def made(role, design, seed):
+        net = build(role, design, seed)
+        y = [np.log([v / 100 for v in role.anchors.targets(u).values() if v > 0]) for u in role.fit]
+        if any(len(v) for v in y):
+            with torch.no_grad():
+                net.start_life = float(np.mean([v.mean() for v in y if len(v)]))
+                net.provisional.start.fill_(net.start_life), net.experts.start.fill_(net.start_life)
+        return net
+    return made
+
+
 @contextlib.contextmanager
 def used(sha):
     """Inside, courses and their teachers are built with this network and these replays, and their results are filed under `sha`."""
     from v21.matwi.roles import Cutting
 
-    with mock.patch.object(stages, "Network", Settled), mock.patch.object(usefulness, "Replays", Cutting), mock.patch.object(store, "code", lambda: sha):
+    with mock.patch.object(stages, "Network", Settled), mock.patch.object(usefulness, "Replays", Cutting), mock.patch.object(store, "code", lambda: sha), \
+            mock.patch.object(stages, "build", started(stages.build)):
         yield
